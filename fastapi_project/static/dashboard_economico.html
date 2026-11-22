@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Dashboard Económico - Clínica HD</title>
+    <title>Dashboard Ejecutivo - Clínica HD</title>
     <link rel="icon" type="image/png" href="/static/favicon.png">
     
     <!-- Dependencies -->
@@ -20,12 +20,12 @@
     <!-- Tailwind CSS (Premium Aesthetics) -->
     <script src="https://cdn.tailwindcss.com"></script>
     
-    <!-- Original Base CSS from reportes.html for Navbar -->
+    <!-- Base Styles -->
     <style>
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
         body { font-family: 'Inter', system-ui, sans-serif; background: #f3f4f6; color: #111827; }
 
-        /* NAV (Kept exactly as original for consistency) */
+        /* NAV */
         .topbar { background: #fff; border-bottom: 1px solid #e5e7eb; position: sticky; top: 0; z-index: 50; display: flex; flex-direction: column; align-items: stretch; padding: 0 24px; box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05); }
         .topbar-header { display: flex; justify-content: space-between; align-items: center; height: 48px; border-bottom: 1px solid #f3f4f6; width: 100%; }
         .topbar-brand { font-size: 15px; font-weight: 700; color: #1e40af; display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
@@ -41,11 +41,21 @@
         
         /* Glassmorphism for widgets */
         .glass-card {
-            background: rgba(255, 255, 255, 0.9);
+            background: rgba(255, 255, 255, 0.95);
             backdrop-filter: blur(10px);
-            border: 1px solid rgba(255, 255, 255, 0.2);
-            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.01);
+            border: 1px solid #e2e8f0;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.04), 0 8px 10px -6px rgba(0, 0, 0, 0.01);
             border-radius: 1rem;
+        }
+
+        .tab-btn {
+            position: relative;
+            transition: all 0.2s ease;
+        }
+        .tab-btn.active {
+            color: #4f46e5;
+            background: #eef2ff;
+            border-color: #4f46e5;
         }
     </style>
 </head>
@@ -57,591 +67,1018 @@
         </div>
         
         <!-- Header -->
-    <header class="topbar">
-        <div class="topbar-header" :style="branchColorStyle">
-            <div class="topbar-brand" :style="{ color: branchTextColor }">
-                <img src="/static/logo.png" alt="Clínica HD">
-                {{ sucursalNombre }}
+        <header class="topbar">
+            <div class="topbar-header" :style="branchColorStyle">
+                <div class="topbar-brand" :style="{ color: branchTextColor }">
+                    <img src="/static/logo.png" alt="Clínica HD">
+                    {{ sucursalNombre }}
+                </div>
+                <div class="nav-user">
+                    <svg style="width:16px;height:16px;color:#6b7280;" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/>
+                    </svg>
+                    <span>{{ currentUser }}</span>
+                    <a href="#" @click.prevent="logout"
+                        style="font-size: 12px; font-weight: 600; color: #ef4444; text-decoration: none; padding: 4px 8px; border-radius: 4px; transition: background-color 0.2s; margin-left: 8px;"
+                        onmouseover="this.style.backgroundColor='#fef2f2'; this.style.color='#b91c1c';"
+                        onmouseout="this.style.backgroundColor='transparent'; this.style.color='#ef4444';">
+                        Salir
+                    </a>
+                </div>
             </div>
-            <div class="nav-user">
-                <svg style="width:16px;height:16px;color:#6b7280;" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/>
-                </svg>
-                <span>{{ currentUser }}</span>
-                <a href="#" @click.prevent="logout"
-                    style="font-size: 12px; font-weight: 600; color: #ef4444; text-decoration: none; padding: 4px 8px; border-radius: 4px; transition: background-color 0.2s; margin-left: 8px;"
-                    onmouseover="this.style.backgroundColor='#fef2f2'; this.style.color='#b91c1c';"
-                    onmouseout="this.style.backgroundColor='transparent'; this.style.color='#ef4444';">
-                    Salir
-                </a>
-            </div>
-        </div>
-        <nav class="nav">
-            <a href="/recepcion"><i class="fa-solid fa-desktop mr-1"></i> Recepción</a>
-            <a href="/static/pagos.html"><i class="fa-solid fa-credit-card mr-1"></i> CxC / Abonos</a>
-            <a href="/static/calendario.html"><i class="fa-solid fa-calendar-days mr-1"></i> Calendario</a>
-            <a v-if="role !== 'doctor'" href="/cuadre"><i class="fa-solid fa-calculator mr-1"></i> Cuadre Diario</a>
-            <a v-if="role !== 'doctor'" href="/gastos"><i class="fa-solid fa-money-bill-wave mr-1"></i> Egresos/Gastos</a>
-            <a v-if="role === 'admin'" href="/admin"><i class="fa-solid fa-sliders mr-1"></i> Administración</a>
-            <a v-if="role !== 'doctor'" href="/admin/paciente/list"><i class="fa-solid fa-users mr-1"></i> Pacientes</a>
-            <a v-if="role === 'admin'" href="/static/reportes.html"><i class="fa-solid fa-chart-line mr-1"></i> Reportes</a>
-            <a v-if="role === 'admin'" href="/static/dashboard_economico.html" class="active"><i class="fa-solid fa-chart-pie mr-1"></i> Dashboard</a>
-            <a v-if="role === 'admin'" href="/static/ingresos.html"><i class="fa-solid fa-hand-holding-dollar mr-1"></i> Ingresos</a>
-            <a v-if="role !== 'doctor'" href="/static/doctores.html"><i class="fa-solid fa-user-doctor mr-1"></i> Doctores</a>
-            <a v-if="role !== 'doctor'" href="/static/ortodoncia.html"><i class="fa-solid fa-tooth mr-1"></i> Ortodoncia</a>
-            <a href="/static/fotos.html"><i class="fa-solid fa-camera mr-1"></i> Fotos Clínicas</a>
-        </nav>
-    </header>
+            <nav class="nav">
+                <a href="/recepcion"><i class="fa-solid fa-desktop mr-1"></i> Recepción</a>
+                <a href="/static/pagos.html"><i class="fa-solid fa-credit-card mr-1"></i> CxC / Abonos</a>
+                <a href="/static/calendario.html"><i class="fa-solid fa-calendar-days mr-1"></i> Calendario</a>
+                <a v-if="role !== 'doctor'" href="/cuadre"><i class="fa-solid fa-calculator mr-1"></i> Cuadre Diario</a>
+                <a v-if="role !== 'doctor'" href="/gastos"><i class="fa-solid fa-money-bill-wave mr-1"></i> Egresos/Gastos</a>
+                <a v-if="role === 'admin'" href="/admin"><i class="fa-solid fa-sliders mr-1"></i> Administración</a>
+                <a v-if="role !== 'doctor'" href="/admin/paciente/list"><i class="fa-solid fa-users mr-1"></i> Pacientes</a>
+                <a v-if="role === 'admin'" href="/static/reportes.html"><i class="fa-solid fa-chart-line mr-1"></i> Reportes</a>
+                <a v-if="role === 'admin'" href="/static/dashboard_economico.html" class="active"><i class="fa-solid fa-chart-pie mr-1"></i> Dashboard</a>
+                <a v-if="role === 'admin'" href="/static/ingresos.html"><i class="fa-solid fa-hand-holding-dollar mr-1"></i> Ingresos</a>
+                <a v-if="role !== 'doctor'" href="/static/doctores.html"><i class="fa-solid fa-user-doctor mr-1"></i> Doctores</a>
+                <a v-if="role !== 'doctor'" href="/static/ortodoncia.html"><i class="fa-solid fa-tooth mr-1"></i> Ortodoncia</a>
+                <a href="/static/fotos.html"><i class="fa-solid fa-camera mr-1"></i> Fotos Clínicas</a>
+            </nav>
+        </header>
 
-    <div class="flex-1 p-6 lg:p-8 max-w-7xl mx-auto w-full">
-        <!-- Title and Filters -->
-        <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
-            <div>
-                <h1 class="text-2xl font-bold text-gray-900 tracking-tight">Dashboard Económico</h1>
-                <p class="text-sm text-gray-500 mt-1">Consolidado y comparativo por clínica</p>
+        <div class="flex-1 p-6 lg:p-8 max-w-7xl mx-auto w-full">
+            <!-- Header Controls: Title & Filters -->
+            <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
+                <div>
+                    <h1 class="text-2xl font-bold text-gray-900 tracking-tight flex items-center gap-2">
+                        <i class="fa-solid" :class="activeTab === 'eficiencia' ? 'fa-gauge-high text-indigo-600' : 'fa-chart-pie text-indigo-600'"></i>
+                        {{ activeTab === 'eficiencia' ? 'Dashboard de Eficiencia & Productividad' : 'Dashboard Económico Financiero' }}
+                    </h1>
+                    <p class="text-sm text-gray-500 mt-1">
+                        {{ activeTab === 'eficiencia' ? 'Productividad clínica por doctor, costo por dólar producido, tickets e indicadores de eficiencia' : 'Consolidado financiero de ingresos, egresos y rentabilidad por clínica' }}
+                    </p>
+                </div>
+                
+                <div class="flex flex-wrap items-center gap-2.5 bg-white p-2 rounded-xl shadow-sm border border-gray-200">
+                    <!-- Selector de Sucursal (especialmente útil en Eficiencia) -->
+                    <div class="flex items-center gap-2 pl-1">
+                        <label class="text-xs font-semibold text-gray-400 uppercase tracking-wider">Sede</label>
+                        <select v-model="selectedSucursal" @change="fetchData" class="text-sm border-none bg-transparent font-semibold text-gray-800 cursor-pointer focus:ring-0">
+                            <option value="all">Todas las Sedes</option>
+                            <option v-for="s in sucursalesLista" :key="s.id" :value="s.id">{{ s.nombre }}</option>
+                        </select>
+                    </div>
+
+                    <div class="w-px h-5 bg-gray-200"></div>
+
+                    <!-- Mes -->
+                    <div class="flex items-center gap-2">
+                        <label class="text-xs font-semibold text-gray-400 uppercase tracking-wider">Mes</label>
+                        <select v-model="selectedMes" @change="fetchData" class="text-sm border-none bg-transparent font-medium text-gray-800 cursor-pointer focus:ring-0">
+                            <option v-for="m in meses" :value="m.value">{{ m.text }}</option>
+                        </select>
+                    </div>
+
+                    <div class="w-px h-5 bg-gray-200"></div>
+
+                    <!-- Año -->
+                    <div class="flex items-center gap-2">
+                        <label class="text-xs font-semibold text-gray-400 uppercase tracking-wider">Año</label>
+                        <select v-model="selectedAnio" @change="fetchData" class="text-sm border-none bg-transparent font-medium text-gray-800 cursor-pointer focus:ring-0">
+                            <option v-for="y in anios" :value="y">{{ y }}</option>
+                        </select>
+                    </div>
+
+                    <button @click="fetchData" class="ml-1 bg-indigo-50 text-indigo-600 hover:bg-indigo-100 p-2 rounded-lg transition-colors" title="Actualizar datos">
+                        <i class="fa-solid fa-rotate-right" :class="{ 'fa-spin': loading }"></i>
+                    </button>
+                </div>
             </div>
-            
-            <div class="flex items-center gap-3 bg-white p-2 rounded-lg shadow-sm border border-gray-200">
-                <div class="flex items-center gap-2">
-                    <label class="text-xs font-semibold text-gray-500 uppercase">Mes</label>
-                    <select v-model="selectedMes" @change="fetchData" class="text-sm border-none bg-transparent font-medium text-gray-800 cursor-pointer focus:ring-0">
-                        <option v-for="m in meses" :value="m.value">{{ m.text }}</option>
-                    </select>
-                </div>
-                <div class="w-px h-5 bg-gray-300"></div>
-                <div class="flex items-center gap-2">
-                    <label class="text-xs font-semibold text-gray-500 uppercase">Año</label>
-                    <select v-model="selectedAnio" @change="fetchData" class="text-sm border-none bg-transparent font-medium text-gray-800 cursor-pointer focus:ring-0">
-                        <option v-for="y in anios" :value="y">{{ y }}</option>
-                    </select>
-                </div>
-                <button @click="fetchData" class="ml-2 bg-indigo-50 text-indigo-600 hover:bg-indigo-100 p-2 rounded-md transition-colors">
-                    <i class="fa-solid fa-rotate-right" :class="{ 'fa-spin': loading }"></i>
+
+            <!-- Tab Switcher -->
+            <div class="flex items-center gap-2 mb-8 bg-gray-200/60 p-1 rounded-xl w-fit">
+                <button @click="switchTab('financiero')"
+                    class="tab-btn px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2"
+                    :class="activeTab === 'financiero' ? 'bg-white text-indigo-700 shadow-sm' : 'text-gray-600 hover:text-gray-900'">
+                    <i class="fa-solid fa-chart-line"></i> Resumen Financiero
+                </button>
+                <button @click="switchTab('eficiencia')"
+                    class="tab-btn px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2"
+                    :class="activeTab === 'eficiencia' ? 'bg-white text-indigo-700 shadow-sm' : 'text-gray-600 hover:text-gray-900'">
+                    <i class="fa-solid fa-gauge-high"></i> Eficiencia & Productividad
+                    <span class="px-1.5 py-0.5 text-[10px] font-extrabold uppercase rounded bg-indigo-100 text-indigo-700">KPI</span>
                 </button>
             </div>
-        </div>
 
-        <div v-if="loading" class="flex justify-center items-center h-64">
-            <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600"></div>
-        </div>
-
-        <div v-else-if="dashboardData">
-            <!-- KPI Cards -->
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-                <!-- Ingresos -->
-                <div class="glass-card p-6 border-t-4 border-t-emerald-500 relative overflow-hidden group">
-                    <div class="absolute -right-6 -top-6 text-emerald-500 opacity-10 transform group-hover:scale-110 transition-transform duration-300">
-                        <i class="fa-solid fa-money-bill-trend-up text-9xl"></i>
-                    </div>
-                    <h3 class="text-sm font-bold text-gray-500 uppercase tracking-wider mb-2">Total Ingresos</h3>
-                    <div class="text-3xl font-black text-gray-900">${{ formatCurrency(dashboardData.consolidado.ingresos) }}</div>
-                    <p class="text-xs text-emerald-600 font-medium mt-2 flex items-center gap-1">
-                        <i class="fa-solid fa-arrow-up"></i> Acumulado en el mes
-                    </p>
-                </div>
-                
-                <!-- Egresos -->
-                <div class="glass-card p-6 border-t-4 border-t-rose-500 relative overflow-hidden group">
-                    <div class="absolute -right-6 -top-6 text-rose-500 opacity-10 transform group-hover:scale-110 transition-transform duration-300">
-                        <i class="fa-solid fa-money-bill-transfer text-9xl"></i>
-                    </div>
-                    <h3 class="text-sm font-bold text-gray-500 uppercase tracking-wider mb-2">Total Egresos (Gastos/Costos)</h3>
-                    <div class="text-3xl font-black text-gray-900">${{ formatCurrency(dashboardData.consolidado.egresos) }}</div>
-                    <p class="text-xs text-rose-600 font-medium mt-2 flex items-center gap-1">
-                        <i class="fa-solid fa-arrow-down"></i> Salidas de caja
-                    </p>
-                </div>
-                
-                <!-- Utilidad -->
-                <div class="glass-card p-6 border-t-4 border-t-indigo-500 relative overflow-hidden group">
-                    <div class="absolute -right-6 -top-6 text-indigo-500 opacity-10 transform group-hover:scale-110 transition-transform duration-300">
-                        <i class="fa-solid fa-scale-balanced text-9xl"></i>
-                    </div>
-                    <h3 class="text-sm font-bold text-gray-500 uppercase tracking-wider mb-2">Utilidad / Rentabilidad</h3>
-                    <div class="text-3xl font-black" :class="dashboardData.consolidado.utilidad >= 0 ? 'text-indigo-700' : 'text-rose-600'">
-                        ${{ formatCurrency(dashboardData.consolidado.utilidad) }}
-                    </div>
-                    <p class="text-xs font-medium mt-2 flex items-center gap-1" :class="dashboardData.consolidado.utilidad >= 0 ? 'text-indigo-600' : 'text-rose-600'">
-                        <i class="fa-solid" :class="dashboardData.consolidado.utilidad >= 0 ? 'fa-face-smile' : 'fa-face-frown'"></i> 
-                        {{ dashboardData.consolidado.utilidad >= 0 ? 'Balance positivo' : 'Balance negativo' }}
-                    </p>
-                </div>
+            <!-- Loading Spinner -->
+            <div v-if="loading" class="flex flex-col justify-center items-center h-64 gap-3">
+                <div class="animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-600"></div>
+                <span class="text-xs font-medium text-gray-500">Cargando métricas...</span>
             </div>
 
-            <!-- Charts Section -->
-            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
-                <!-- Bar Chart: Comparativo -->
-                <div class="glass-card p-6 lg:col-span-2 flex flex-col">
-                    <h3 class="text-base font-bold text-gray-800 mb-4">Ingresos vs Egresos por Clínica</h3>
-                    <div class="flex-1 relative h-64 w-full">
-                        <canvas id="barChart"></canvas>
+            <!-- =================================================================================== -->
+            <!-- TAB 1: RESUMEN FINANCIERO (VISTA CLÁSICA ECONÓMICA) -->
+            <!-- =================================================================================== -->
+            <div v-else-if="activeTab === 'financiero' && dashboardData">
+                <!-- KPI Cards -->
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+                    <!-- Ingresos -->
+                    <div class="glass-card p-6 border-t-4 border-t-emerald-500 relative overflow-hidden group">
+                        <div class="absolute -right-6 -top-6 text-emerald-500 opacity-10 transform group-hover:scale-110 transition-transform duration-300">
+                            <i class="fa-solid fa-money-bill-trend-up text-9xl"></i>
+                        </div>
+                        <h3 class="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Total Ingresos Cobrados</h3>
+                        <div class="text-3xl font-black text-gray-900">${{ formatCurrency(dashboardData.consolidado.ingresos) }}</div>
+                        <p class="text-xs text-emerald-600 font-medium mt-2 flex items-center gap-1">
+                            <i class="fa-solid fa-arrow-up"></i> Acumulado en el mes
+                        </p>
+                    </div>
+                    
+                    <!-- Egresos -->
+                    <div class="glass-card p-6 border-t-4 border-t-rose-500 relative overflow-hidden group">
+                        <div class="absolute -right-6 -top-6 text-rose-500 opacity-10 transform group-hover:scale-110 transition-transform duration-300">
+                            <i class="fa-solid fa-money-bill-transfer text-9xl"></i>
+                        </div>
+                        <h3 class="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Total Egresos (Gastos Operativos)</h3>
+                        <div class="text-3xl font-black text-gray-900">${{ formatCurrency(dashboardData.consolidado.egresos) }}</div>
+                        <p class="text-xs text-rose-600 font-medium mt-2 flex items-center gap-1">
+                            <i class="fa-solid fa-arrow-down"></i> Salidas de caja
+                        </p>
+                    </div>
+                    
+                    <!-- Utilidad -->
+                    <div class="glass-card p-6 border-t-4 border-t-indigo-500 relative overflow-hidden group">
+                        <div class="absolute -right-6 -top-6 text-indigo-500 opacity-10 transform group-hover:scale-110 transition-transform duration-300">
+                            <i class="fa-solid fa-scale-balanced text-9xl"></i>
+                        </div>
+                        <h3 class="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Utilidad Operativa</h3>
+                        <div class="text-3xl font-black" :class="dashboardData.consolidado.utilidad >= 0 ? 'text-indigo-700' : 'text-rose-600'">
+                            ${{ formatCurrency(dashboardData.consolidado.utilidad) }}
+                        </div>
+                        <p class="text-xs font-medium mt-2 flex items-center gap-1" :class="dashboardData.consolidado.utilidad >= 0 ? 'text-indigo-600' : 'text-rose-600'">
+                            <i class="fa-solid" :class="dashboardData.consolidado.utilidad >= 0 ? 'fa-face-smile' : 'fa-face-frown'"></i> 
+                            {{ dashboardData.consolidado.utilidad >= 0 ? 'Balance positivo' : 'Balance negativo' }}
+                        </p>
                     </div>
                 </div>
 
-                <!-- Pie Chart: Distribución Ingresos -->
-                <div class="glass-card p-6 flex flex-col">
-                    <h3 class="text-base font-bold text-gray-800 mb-4">Participación de Ingresos</h3>
-                    <div class="flex-1 relative h-64 w-full flex justify-center items-center">
-                        <canvas id="pieChart"></canvas>
+                <!-- Charts Section -->
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+                    <!-- Bar Chart: Comparativo -->
+                    <div class="glass-card p-6 lg:col-span-2 flex flex-col">
+                        <h3 class="text-base font-bold text-gray-800 mb-4">Ingresos vs Egresos por Clínica</h3>
+                        <div class="flex-1 relative h-64 w-full">
+                            <canvas id="barChart"></canvas>
+                        </div>
                     </div>
-                </div>
-            </div>
 
-            <!-- Monthly Evolution Charts -->
-            <div class="mb-8" v-if="dashboardMensual">
-                <h2 class="text-xl font-bold text-gray-900 mb-4">Evolución Mensual ({{ selectedAnio }})</h2>
-                
-                <!-- Consolidado Anual Chart -->
-                <div class="glass-card p-6 mb-6">
-                    <h3 class="text-base font-bold text-gray-800 mb-4">Consolidado General - Mensual</h3>
-                    <div class="relative h-80 w-full">
-                        <canvas id="mensualConsolidadoChart"></canvas>
-                    </div>
-                </div>
-
-                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-                    <!-- Por Sucursal Charts -->
-                    <div v-for="suc in dashboardMensual.sucursales" :key="suc.nombre" class="glass-card p-6">
-                        <h3 class="text-base font-bold text-gray-800 mb-4">{{ suc.nombre }} - Mensual</h3>
-                        <div class="relative h-64 w-full">
-                            <canvas :id="'mensualChart_' + suc.nombre.replace(/\s+/g, '')"></canvas>
+                    <!-- Pie Chart: Distribución Ingresos -->
+                    <div class="glass-card p-6 flex flex-col">
+                        <h3 class="text-base font-bold text-gray-800 mb-4">Participación de Ingresos</h3>
+                        <div class="flex-1 relative h-64 w-full flex justify-center items-center">
+                            <canvas id="pieChart"></canvas>
                         </div>
                     </div>
                 </div>
+
+                <!-- Monthly Evolution Charts -->
+                <div class="mb-8" v-if="dashboardMensual">
+                    <h2 class="text-lg font-bold text-gray-900 mb-4">Evolución Mensual ({{ selectedAnio }})</h2>
+                    
+                    <div class="glass-card p-6 mb-6">
+                        <h3 class="text-base font-bold text-gray-800 mb-4">Consolidado General - Mensual</h3>
+                        <div class="relative h-80 w-full">
+                            <canvas id="mensualConsolidadoChart"></canvas>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+                        <div v-for="suc in dashboardMensual.sucursales" :key="suc.nombre" class="glass-card p-6">
+                            <h3 class="text-base font-bold text-gray-800 mb-4">{{ suc.nombre }} - Mensual</h3>
+                            <div class="relative h-64 w-full">
+                                <canvas :id="'mensualChart_' + suc.nombre.replace(/\s+/g, '')"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Table Section -->
+                <div class="glass-card overflow-hidden">
+                    <div class="p-5 border-b border-gray-100 flex justify-between items-center bg-white">
+                        <h3 class="text-base font-bold text-gray-800">Detalle Consolidado por Sucursal</h3>
+                        <button @click="exportToExcel" class="text-xs font-semibold bg-green-50 text-green-700 hover:bg-green-100 px-3 py-1.5 rounded-md transition flex items-center gap-2 border border-green-200">
+                            <i class="fa-solid fa-file-excel"></i> Exportar
+                        </button>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left text-sm text-gray-600">
+                            <thead class="text-xs text-gray-500 uppercase bg-gray-50/50">
+                                <tr>
+                                    <th class="px-6 py-4 font-semibold">Sucursal</th>
+                                    <th class="px-6 py-4 font-semibold text-right">Ingresos</th>
+                                    <th class="px-6 py-4 font-semibold text-right">Egresos</th>
+                                    <th class="px-6 py-4 font-semibold text-right">Utilidad</th>
+                                    <th class="px-6 py-4 font-semibold text-center">Estado</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-100 bg-white">
+                                <tr v-for="suc in dashboardData.detalles" :key="suc.sucursal_id" class="hover:bg-gray-50/50 transition-colors">
+                                    <td class="px-6 py-4 font-medium text-gray-900 flex items-center gap-3">
+                                        <div class="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-700 font-bold text-xs">
+                                            {{ suc.sucursal_nombre.charAt(0) }}
+                                        </div>
+                                        {{ suc.sucursal_nombre }}
+                                    </td>
+                                    <td class="px-6 py-4 text-right font-medium text-emerald-600">${{ formatCurrency(suc.ingresos) }}</td>
+                                    <td class="px-6 py-4 text-right font-medium text-rose-600">${{ formatCurrency(suc.egresos) }}</td>
+                                    <td class="px-6 py-4 text-right font-bold" :class="suc.utilidad >= 0 ? 'text-gray-900' : 'text-rose-600'">
+                                        ${{ formatCurrency(suc.utilidad) }}
+                                    </td>
+                                    <td class="px-6 py-4 text-center">
+                                        <span v-if="suc.utilidad > 0" class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-600">
+                                            <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span> Rentable
+                                        </span>
+                                        <span v-else-if="suc.utilidad < 0" class="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-600">
+                                            <span class="h-1.5 w-1.5 rounded-full bg-rose-500"></span> Déficit
+                                        </span>
+                                        <span v-else class="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-600">
+                                            <span class="h-1.5 w-1.5 rounded-full bg-gray-500"></span> Neutro
+                                        </span>
+                                    </td>
+                                </tr>
+                            </tbody>
+                            <tfoot class="bg-gray-50/80 font-bold text-gray-900 border-t-2 border-gray-200">
+                                <tr>
+                                    <td class="px-6 py-4">TOTAL CONSOLIDADO</td>
+                                    <td class="px-6 py-4 text-right text-emerald-700">${{ formatCurrency(dashboardData.consolidado.ingresos) }}</td>
+                                    <td class="px-6 py-4 text-right text-rose-700">${{ formatCurrency(dashboardData.consolidado.egresos) }}</td>
+                                    <td class="px-6 py-4 text-right text-indigo-700">${{ formatCurrency(dashboardData.consolidado.utilidad) }}</td>
+                                    <td></td>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                </div>
             </div>
 
-            <!-- Table Section -->
-            <div class="glass-card overflow-hidden">
-                <div class="p-5 border-b border-gray-100 flex justify-between items-center bg-white">
-                    <h3 class="text-base font-bold text-gray-800">Detalle Consolidado por Sucursal</h3>
-                    <button @click="exportToExcel" class="text-xs font-semibold bg-green-50 text-green-700 hover:bg-green-100 px-3 py-1.5 rounded-md transition flex items-center gap-2 border border-green-200">
-                        <i class="fa-solid fa-file-excel"></i> Exportar
-                    </button>
+            <!-- =================================================================================== -->
+            <!-- TAB 2: EFICIENCIA & PRODUCTIVIDAD (NUEVA VISTA) -->
+            <!-- =================================================================================== -->
+            <div v-else-if="activeTab === 'eficiencia' && eficienciaData">
+                <!-- Banner Resumen de Volumen -->
+                <div class="glass-card p-5 mb-8 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white border-none shadow-lg">
+                    <div class="flex flex-wrap items-center justify-between gap-4">
+                        <div>
+                            <div class="text-xs uppercase tracking-wider text-indigo-300 font-bold mb-1">
+                                <i class="fa-solid fa-hospital mr-1"></i>
+                                {{ getSucursalNombreFiltro() }} — {{ meses[selectedMes - 1].text }} {{ selectedAnio }}
+                            </div>
+                            <div class="text-xl font-extrabold tracking-tight">Métricas Globales de Operación</div>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-6">
+                            <div class="text-right">
+                                <div class="text-xs text-gray-400">Pacientes Atendidos</div>
+                                <div class="text-xl font-bold text-white">{{ eficienciaData.kpis.pacientes_unicos }}</div>
+                            </div>
+                            <div class="w-px h-8 bg-white/20"></div>
+                            <div class="text-right">
+                                <div class="text-xs text-gray-400">Citas / Consultas</div>
+                                <div class="text-xl font-bold text-white">{{ eficienciaData.kpis.total_citas }}</div>
+                            </div>
+                            <div class="w-px h-8 bg-white/20"></div>
+                            <div class="text-right">
+                                <div class="text-xs text-gray-400">Tratamientos</div>
+                                <div class="text-xl font-bold text-white">{{ eficienciaData.kpis.total_tratamientos }}</div>
+                            </div>
+                            <div class="w-px h-8 bg-white/20"></div>
+                            <div class="text-right">
+                                <div class="text-xs text-gray-400">Producción Clínica</div>
+                                <div class="text-xl font-bold text-indigo-300">${{ formatCurrency(eficienciaData.kpis.produccion_valorada) }}</div>
+                            </div>
+                        </div>
+                    </div>
                 </div>
-                <div class="overflow-x-auto">
-                    <table class="w-full text-left text-sm text-gray-600">
-                        <thead class="text-xs text-gray-500 uppercase bg-gray-50/50">
-                            <tr>
-                                <th class="px-6 py-4 font-semibold">Sucursal</th>
-                                <th class="px-6 py-4 font-semibold text-right">Ingresos</th>
-                                <th class="px-6 py-4 font-semibold text-right">Egresos</th>
-                                <th class="px-6 py-4 font-semibold text-right">Utilidad</th>
-                                <th class="px-6 py-4 font-semibold text-center">Estado</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-gray-100 bg-white">
-                            <tr v-for="suc in dashboardData.detalles" :key="suc.sucursal_id" class="hover:bg-gray-50/50 transition-colors">
-                                <td class="px-6 py-4 font-medium text-gray-900 flex items-center gap-3">
-                                    <div class="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-700 font-bold text-xs">
-                                        {{ suc.sucursal_nombre.charAt(0) }}
-                                    </div>
-                                    {{ suc.sucursal_nombre }}
-                                </td>
-                                <td class="px-6 py-4 text-right font-medium text-emerald-600">${{ formatCurrency(suc.ingresos) }}</td>
-                                <td class="px-6 py-4 text-right font-medium text-rose-600">${{ formatCurrency(suc.egresos) }}</td>
-                                <td class="px-6 py-4 text-right font-bold" :class="suc.utilidad >= 0 ? 'text-gray-900' : 'text-rose-600'">
-                                    ${{ formatCurrency(suc.utilidad) }}
-                                </td>
-                                <td class="px-6 py-4 text-center">
-                                    <span v-if="suc.utilidad > 0" class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-600">
-                                        <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span> Rentable
-                                    </span>
-                                    <span v-else-if="suc.utilidad < 0" class="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-600">
-                                        <span class="h-1.5 w-1.5 rounded-full bg-rose-500"></span> Déficit
-                                    </span>
-                                    <span v-else class="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-600">
-                                        <span class="h-1.5 w-1.5 rounded-full bg-gray-500"></span> Neutro
-                                    </span>
-                                </td>
-                            </tr>
-                        </tbody>
-                        <tfoot class="bg-gray-50/80 font-bold text-gray-900 border-t-2 border-gray-200">
-                            <tr>
-                                <td class="px-6 py-4">TOTAL CONSOLIDADO</td>
-                                <td class="px-6 py-4 text-right text-emerald-700">${{ formatCurrency(dashboardData.consolidado.ingresos) }}</td>
-                                <td class="px-6 py-4 text-right text-rose-700">${{ formatCurrency(dashboardData.consolidado.egresos) }}</td>
-                                <td class="px-6 py-4 text-right text-indigo-700">${{ formatCurrency(dashboardData.consolidado.utilidad) }}</td>
-                                <td></td>
-                            </tr>
-                        </tfoot>
-                    </table>
+
+                <!-- 6 Tarjetas KPI de Eficiencia -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
+                    <!-- 1. Costo Operativo por Dólar Producido (OER) -->
+                    <div class="glass-card p-6 border-t-4 relative overflow-hidden group"
+                         :class="eficienciaData.kpis.costo_por_dolar <= 0.45 ? 'border-t-emerald-500' : (eficienciaData.kpis.costo_por_dolar <= 0.65 ? 'border-t-amber-500' : 'border-t-rose-500')">
+                        <div class="flex items-center justify-between mb-2">
+                            <h3 class="text-xs font-bold text-gray-500 uppercase tracking-wider">Costo x Dólar Producido</h3>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                                  :class="eficienciaData.kpis.costo_por_dolar <= 0.45 ? 'bg-emerald-100 text-emerald-700' : (eficienciaData.kpis.costo_por_dolar <= 0.65 ? 'bg-amber-100 text-amber-700' : 'bg-rose-100 text-rose-700')">
+                                {{ eficienciaData.kpis.costo_por_dolar <= 0.45 ? 'Alta Eficiencia' : (eficienciaData.kpis.costo_por_dolar <= 0.65 ? 'Moderado' : 'Alerta Gasto') }}
+                            </span>
+                        </div>
+                        <div class="text-3xl font-black text-gray-900">
+                            ${{ formatCurrency(eficienciaData.kpis.costo_por_dolar) }}
+                        </div>
+                        <p class="text-xs text-gray-500 mt-2">
+                            Gasto operativo para generar <strong>$1.00</strong> de ingreso
+                        </p>
+                    </div>
+
+                    <!-- 2. Margen Operativo Neto -->
+                    <div class="glass-card p-6 border-t-4 border-t-indigo-500 relative overflow-hidden group">
+                        <div class="flex items-center justify-between mb-2">
+                            <h3 class="text-xs font-bold text-gray-500 uppercase tracking-wider">Margen Operativo Neto</h3>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700">
+                                Rentabilidad
+                            </span>
+                        </div>
+                        <div class="text-3xl font-black text-indigo-600">
+                            {{ eficienciaData.kpis.margen_operativo_pct }}%
+                        </div>
+                        <p class="text-xs text-gray-500 mt-2">
+                            Utilidad líquida: <strong class="text-emerald-600">${{ formatCurrency(eficienciaData.kpis.utilidad_operativa) }}</strong>
+                        </p>
+                    </div>
+
+                    <!-- 3. Ticket / Ingreso Promedio por Paciente -->
+                    <div class="glass-card p-6 border-t-4 border-t-sky-500 relative overflow-hidden group">
+                        <div class="flex items-center justify-between mb-2">
+                            <h3 class="text-xs font-bold text-gray-500 uppercase tracking-wider">Ticket Promedio x Paciente</h3>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-700">
+                                Monetización
+                            </span>
+                        </div>
+                        <div class="text-3xl font-black text-gray-900">
+                            ${{ formatCurrency(eficienciaData.kpis.ticket_promedio) }}
+                        </div>
+                        <p class="text-xs text-gray-500 mt-2">
+                            Ingreso medio generado por paciente único
+                        </p>
+                    </div>
+
+                    <!-- 4. Costo Operativo por Paciente Atendido -->
+                    <div class="glass-card p-6 border-t-4 border-t-amber-500 relative overflow-hidden group">
+                        <div class="flex items-center justify-between mb-2">
+                            <h3 class="text-xs font-bold text-gray-500 uppercase tracking-wider">Costo x Paciente Atendido</h3>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700">
+                                Costo Unitario
+                            </span>
+                        </div>
+                        <div class="text-3xl font-black text-gray-900">
+                            ${{ formatCurrency(eficienciaData.kpis.costo_por_paciente) }}
+                        </div>
+                        <p class="text-xs text-gray-500 mt-2">
+                            Costo de operación por sentar a un paciente en el sillón
+                        </p>
+                    </div>
+
+                    <!-- 5. Densidad de Tratamientos (Tratamientos por Cita) -->
+                    <div class="glass-card p-6 border-t-4 border-t-purple-500 relative overflow-hidden group">
+                        <div class="flex items-center justify-between mb-2">
+                            <h3 class="text-xs font-bold text-gray-500 uppercase tracking-wider">Densidad en Sillón</h3>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-700">
+                                Trat / Cita
+                            </span>
+                        </div>
+                        <div class="text-3xl font-black text-gray-900">
+                            {{ eficienciaData.kpis.tratamientos_por_cita }}
+                        </div>
+                        <p class="text-xs text-gray-500 mt-2">
+                            Procedimientos promedio realizados por cada consulta
+                        </p>
+                    </div>
+
+                    <!-- 6. Eficacia de Cobro Clínico -->
+                    <div class="glass-card p-6 border-t-4 border-t-teal-500 relative overflow-hidden group">
+                        <div class="flex items-center justify-between mb-2">
+                            <h3 class="text-xs font-bold text-gray-500 uppercase tracking-wider">Eficacia de Cobranza</h3>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-100 text-teal-700">
+                                Cobrado vs Sillón
+                            </span>
+                        </div>
+                        <div class="text-3xl font-black text-teal-600">
+                            {{ eficienciaData.kpis.eficacia_cobranza_pct }}%
+                        </div>
+                        <p class="text-xs text-gray-500 mt-2">
+                            Relación entre cobrado real y valor clínico producido
+                        </p>
+                    </div>
+                </div>
+
+                <!-- Gráficos de Eficiencia -->
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+                    <!-- Gráfico 1: Producción y Pacientes por Doctor -->
+                    <div class="glass-card p-6 lg:col-span-2 flex flex-col">
+                        <div class="flex justify-between items-center mb-4">
+                            <h3 class="text-base font-bold text-gray-800 flex items-center gap-2">
+                                <i class="fa-solid fa-user-doctor text-indigo-600"></i>
+                                Producción y Carga de Pacientes por Doctor
+                            </h3>
+                            <span class="text-xs text-gray-400 font-medium">Facturación ($)</span>
+                        </div>
+                        <div class="flex-1 relative h-72 w-full">
+                            <canvas id="doctorProdChart"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- Gráfico 2: Top Tratamientos -->
+                    <div class="glass-card p-6 flex flex-col">
+                        <div class="flex justify-between items-center mb-4">
+                            <h3 class="text-base font-bold text-gray-800 flex items-center gap-2">
+                                <i class="fa-solid fa-tooth text-sky-600"></i>
+                                Top Tratamientos Realizados
+                            </h3>
+                            <span class="text-xs text-gray-400 font-medium">Cantidad</span>
+                        </div>
+                        <div class="flex-1 relative h-72 w-full">
+                            <canvas id="tratamientosChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tabla de Ranking y Desempeño por Doctor -->
+                <div class="glass-card overflow-hidden mb-8">
+                    <div class="p-5 border-b border-gray-100 flex flex-wrap justify-between items-center bg-white gap-2">
+                        <div>
+                            <h3 class="text-base font-bold text-gray-900 flex items-center gap-2">
+                                <i class="fa-solid fa-medal text-amber-500"></i>
+                                Desempeño Clínico y Rendimiento por Doctor
+                            </h3>
+                            <p class="text-xs text-gray-500 mt-0.5">Ranking ordenado por valor de tratamientos ejecutados en el período</p>
+                        </div>
+                        <button @click="exportEficienciaExcel" class="text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 px-3 py-1.5 rounded-md transition flex items-center gap-2 border border-indigo-200">
+                            <i class="fa-solid fa-file-excel"></i> Exportar Eficiencia
+                        </button>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left text-sm text-gray-600">
+                            <thead class="text-xs text-gray-500 uppercase bg-gray-50/50">
+                                <tr>
+                                    <th class="px-5 py-3.5 font-semibold text-center w-12">#</th>
+                                    <th class="px-5 py-3.5 font-semibold">Doctor / Profesional</th>
+                                    <th class="px-5 py-3.5 font-semibold text-center">Pacientes Únicos</th>
+                                    <th class="px-5 py-3.5 font-semibold text-center">Citas</th>
+                                    <th class="px-5 py-3.5 font-semibold text-center">Tratamientos</th>
+                                    <th class="px-5 py-3.5 font-semibold text-right">Producción Total</th>
+                                    <th class="px-5 py-3.5 font-semibold text-right">Promedio x Paciente</th>
+                                    <th class="px-5 py-3.5 font-semibold text-left w-44">% Aportación</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-100 bg-white">
+                                <tr v-if="eficienciaData.doctores.length === 0">
+                                    <td colspan="8" class="text-center py-8 text-gray-400">No hay atenciones registradas en el período.</td>
+                                </tr>
+                                <tr v-for="(doc, idx) in eficienciaData.doctores" :key="doc.doctor_id" class="hover:bg-indigo-50/30 transition-colors">
+                                    <td class="px-5 py-3.5 text-center font-bold text-xs" :class="idx === 0 ? 'text-amber-500' : 'text-gray-400'">
+                                        <i v-if="idx === 0" class="fa-solid fa-crown mr-1"></i>
+                                        {{ idx + 1 }}
+                                    </td>
+                                    <td class="px-5 py-3.5 font-semibold text-gray-900 flex items-center gap-3">
+                                        <div class="w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs"
+                                             :class="idx === 0 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'">
+                                            {{ doc.doctor_nombre.charAt(0) }}
+                                        </div>
+                                        <div>
+                                            <div>{{ doc.doctor_nombre }}</div>
+                                        </div>
+                                    </td>
+                                    <td class="px-5 py-3.5 text-center font-bold text-gray-800">{{ doc.pacientes_unicos }}</td>
+                                    <td class="px-5 py-3.5 text-center text-gray-600">{{ doc.total_citas }}</td>
+                                    <td class="px-5 py-3.5 text-center font-medium text-gray-700">{{ doc.total_tratamientos }}</td>
+                                    <td class="px-5 py-3.5 text-right font-extrabold text-indigo-700">${{ formatCurrency(doc.produccion_total) }}</td>
+                                    <td class="px-5 py-3.5 text-right font-semibold text-gray-800">${{ formatCurrency(doc.promedio_por_paciente) }}</td>
+                                    <td class="px-5 py-3.5">
+                                        <div class="flex items-center gap-2">
+                                            <div class="flex-1 bg-gray-100 rounded-full h-2 overflow-hidden">
+                                                <div class="bg-indigo-600 h-full rounded-full" :style="{ width: Math.min(doc.porcentaje_aportacion, 100) + '%' }"></div>
+                                            </div>
+                                            <span class="text-xs font-bold text-gray-700 w-10 text-right">{{ doc.porcentaje_aportacion }}%</span>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </tbody>
+                            <tfoot class="bg-gray-50/80 font-bold text-gray-900 border-t-2 border-gray-200">
+                                <tr>
+                                    <td colspan="2" class="px-5 py-3.5">TOTAL CLÍNICO</td>
+                                    <td class="px-5 py-3.5 text-center">{{ eficienciaData.kpis.pacientes_unicos }}</td>
+                                    <td class="px-5 py-3.5 text-center">{{ eficienciaData.kpis.total_citas }}</td>
+                                    <td class="px-5 py-3.5 text-center">{{ eficienciaData.kpis.total_tratamientos }}</td>
+                                    <td class="px-5 py-3.5 text-right text-indigo-700">${{ formatCurrency(eficienciaData.kpis.produccion_valorada) }}</td>
+                                    <td class="px-5 py-3.5 text-right">${{ formatCurrency(eficienciaData.kpis.produccion_promedio) }}</td>
+                                    <td class="px-5 py-3.5 font-extrabold">100.0%</td>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Comparativo de Sucursales (visible solo cuando se consulta Consolidado / "all") -->
+                <div v-if="eficienciaData.sucursales_comparativo && eficienciaData.sucursales_comparativo.length > 0" class="glass-card overflow-hidden">
+                    <div class="p-5 border-b border-gray-100 bg-white">
+                        <h3 class="text-base font-bold text-gray-900 flex items-center gap-2">
+                            <i class="fa-solid fa-code-compare text-emerald-600"></i>
+                            Comparativo de Eficiencia Entre Sucursales
+                        </h3>
+                        <p class="text-xs text-gray-500 mt-0.5">Contraste de costo por dólar producido, volumen y ticket promedio de cada clínica</p>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left text-sm text-gray-600">
+                            <thead class="text-xs text-gray-500 uppercase bg-gray-50/50">
+                                <tr>
+                                    <th class="px-5 py-3.5 font-semibold">Sucursal</th>
+                                    <th class="px-5 py-3.5 font-semibold text-center">Pacientes</th>
+                                    <th class="px-5 py-3.5 font-semibold text-center">Citas</th>
+                                    <th class="px-5 py-3.5 font-semibold text-center">Tratamientos</th>
+                                    <th class="px-5 py-3.5 font-semibold text-right">Ingresos</th>
+                                    <th class="px-5 py-3.5 font-semibold text-right">Egresos</th>
+                                    <th class="px-5 py-3.5 font-semibold text-right">Utilidad</th>
+                                    <th class="px-5 py-3.5 font-semibold text-center">Costo x Dólar</th>
+                                    <th class="px-5 py-3.5 font-semibold text-right">Ticket Prom.</th>
+                                    <th class="px-5 py-3.5 font-semibold text-center">Margen %</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-100 bg-white">
+                                <tr v-for="suc in eficienciaData.sucursales_comparativo" :key="suc.sucursal_id" class="hover:bg-gray-50/50 transition-colors">
+                                    <td class="px-5 py-3.5 font-bold text-gray-900">{{ suc.sucursal_nombre }}</td>
+                                    <td class="px-5 py-3.5 text-center font-medium">{{ suc.pacientes_unicos }}</td>
+                                    <td class="px-5 py-3.5 text-center text-gray-500">{{ suc.citas_totales }}</td>
+                                    <td class="px-5 py-3.5 text-center text-gray-500">{{ suc.tratamientos_totales }}</td>
+                                    <td class="px-5 py-3.5 text-right font-semibold text-emerald-600">${{ formatCurrency(suc.ingresos) }}</td>
+                                    <td class="px-5 py-3.5 text-right font-medium text-rose-600">${{ formatCurrency(suc.egresos) }}</td>
+                                    <td class="px-5 py-3.5 text-right font-bold text-gray-900">${{ formatCurrency(suc.utilidad) }}</td>
+                                    <td class="px-5 py-3.5 text-center font-extrabold"
+                                        :class="suc.costo_por_dolar <= 0.45 ? 'text-emerald-600' : (suc.costo_por_dolar <= 0.65 ? 'text-amber-600' : 'text-rose-600')">
+                                        ${{ formatCurrency(suc.costo_por_dolar) }}
+                                    </td>
+                                    <td class="px-5 py-3.5 text-right font-semibold text-indigo-700">${{ formatCurrency(suc.ticket_promedio) }}</td>
+                                    <td class="px-5 py-3.5 text-center font-bold text-emerald-700">{{ suc.margen_operativo_pct }}%</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
-        </div>
-        
-        <div v-else class="text-center text-gray-500 py-12">
-            No se encontraron datos para el periodo seleccionado.
+
+            <!-- Fallback No Data -->
+            <div v-else class="text-center text-gray-500 py-12">
+                No se encontraron datos para el período o sucursal seleccionada.
+            </div>
         </div>
     </div>
-</div>
 
-<script>
-const { createApp, ref, onMounted, nextTick } = Vue;
+    <script>
+    const { createApp, ref, onMounted, nextTick } = Vue;
 
-createApp({
-    setup() {
-        const globalError = ref('');
-        window.addEventListener('error', (event) => {
-            globalError.value = event.message + '\n' + event.filename + ':' + event.lineno;
-        });
+    createApp({
+        setup() {
+            const globalError = ref('');
+            window.addEventListener('error', (event) => {
+                globalError.value = event.message + '\n' + event.filename + ':' + event.lineno;
+            });
 
-        const currentUser = ref('');
-        const role = ref('');
-        const sucursalNombre = ref('');
-        const branchColorStyle = ref('');
-        const branchTextColor = ref('');
+            const currentUser = ref('');
+            const role = ref('');
+            const sucursalNombre = ref('');
+            const branchColorStyle = ref('');
+            const branchTextColor = ref('');
 
-        const loading = ref(false);
-        const dashboardData = ref(null);
-        const dashboardMensual = ref(null);
-        
-        const meses = [
-            { value: 1, text: 'Enero' }, { value: 2, text: 'Febrero' },
-            { value: 3, text: 'Marzo' }, { value: 4, text: 'Abril' },
-            { value: 5, text: 'Mayo' }, { value: 6, text: 'Junio' },
-            { value: 7, text: 'Julio' }, { value: 8, text: 'Agosto' },
-            { value: 9, text: 'Septiembre' }, { value: 10, text: 'Octubre' },
-            { value: 11, text: 'Noviembre' }, { value: 12, text: 'Diciembre' }
-        ];
-        
-        const currentYear = new Date().getFullYear();
-        const currentMonth = new Date().getMonth() + 1;
-        
-        const selectedMes = ref(currentMonth);
-        const selectedAnio = ref(currentYear);
-        const anios = ref([currentYear - 1, currentYear, currentYear + 1]);
-        
-        let barChartInstance = null;
-        let pieChartInstance = null;
+            const activeTab = ref('financiero');
+            const loading = ref(false);
+            const dashboardData = ref(null);
+            const dashboardMensual = ref(null);
+            const eficienciaData = ref(null);
+            const sucursalesLista = ref([]);
+            const selectedSucursal = ref('all');
 
-        const formatCurrency = (val) => {
-            return Number(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        };
-
-        const checkAuth = async () => {
-            const token = localStorage.getItem('token');
-            if(!token) {
-                window.location.href = '/static/login.html';
-                return;
-            }
-            try {
-                const res = await axios.get('/api/users/me', { headers: {'Authorization': `Bearer ${token}`} });
-                currentUser.value = res.data.username;
-                role.value = res.data.role;
-                if(role.value !== 'admin') {
-                    window.location.href = '/static/recepcion.html';
-                    return;
-                }
-                if(res.data.sucursal) {
-                    sucursalNombre.value = res.data.sucursal.nombre;
-                } else {
-                    sucursalNombre.value = "Matriz / General";
-                }
-                fetchData();
-            } catch (err) {
-                console.error(err);
-                window.location.href = '/static/login.html';
-            }
-        };
-
-        const logout = () => {
-            localStorage.removeItem('token');
-            window.location.href = '/static/login.html';
-        };
-
-        const fetchData = async () => {
-            loading.value = true;
-            try {
-                const token = localStorage.getItem('token');
-                const [resEconomico, resMensual] = await Promise.all([
-                    axios.get(`/api/dashboard/economico?mes=${selectedMes.value}&anio=${selectedAnio.value}`, {
-                        headers: {'Authorization': `Bearer ${token}`}
-                    }),
-                    axios.get(`/api/dashboard/economico/mensual?anio=${selectedAnio.value}`, {
-                        headers: {'Authorization': `Bearer ${token}`}
-                    })
-                ]);
-                
-                dashboardData.value = resEconomico.data;
-                dashboardMensual.value = resMensual.data;
-                
-                setTimeout(() => {
-                    renderCharts();
-                    renderMensualCharts();
-                }, 150);
-            } catch(e) {
-                console.error(e);
-                globalError.value = "Error al obtener datos: " + e.message;
-            } finally {
-                loading.value = false;
-            }
-        };
-        
-        const renderCharts = () => {
-            try {
-                if(!dashboardData.value) return;
-                
-                const detalles = dashboardData.value.detalles;
-            const labels = detalles.map(d => d.sucursal_nombre);
-            const ingresos = detalles.map(d => d.ingresos);
-            const egresos = detalles.map(d => d.egresos);
+            const meses = [
+                { value: 1, text: 'Enero' }, { value: 2, text: 'Febrero' },
+                { value: 3, text: 'Marzo' }, { value: 4, text: 'Abril' },
+                { value: 5, text: 'Mayo' }, { value: 6, text: 'Junio' },
+                { value: 7, text: 'Julio' }, { value: 8, text: 'Agosto' },
+                { value: 9, text: 'Septiembre' }, { value: 10, text: 'Octubre' },
+                { value: 11, text: 'Noviembre' }, { value: 12, text: 'Diciembre' }
+            ];
             
-            // Modern Colors
-            const colors = {
-                ingresos: 'rgba(16, 185, 129, 0.85)', // Emerald
-                egresos: 'rgba(244, 63, 94, 0.85)',   // Rose
-                pie: [
-                    'rgba(99, 102, 241, 0.85)', // Indigo
-                    'rgba(14, 165, 233, 0.85)', // Sky
-                    'rgba(245, 158, 11, 0.85)', // Amber
-                    'rgba(168, 85, 247, 0.85)', // Purple
-                    'rgba(236, 72, 153, 0.85)', // Pink
-                    'rgba(20, 184, 166, 0.85)'  // Teal
-                ]
+            const currentYear = new Date().getFullYear();
+            const currentMonth = new Date().getMonth() + 1;
+            
+            const selectedMes = ref(currentMonth);
+            const selectedAnio = ref(currentYear);
+            const anios = ref([currentYear - 1, currentYear, currentYear + 1]);
+            
+            // Financial chart instances
+            let barChartInstance = null;
+            let pieChartInstance = null;
+            let mensualChartInstances = {};
+
+            // Efficiency chart instances
+            let doctorProdChartInstance = null;
+            let tratamientosChartInstance = null;
+
+            const formatCurrency = (val) => {
+                return Number(val || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
             };
 
-            // Setup Bar Chart
-            const ctxBar = document.getElementById('barChart');
-            if(!ctxBar) {
-                globalError.value = "DOM Error: Canvas 'barChart' no encontrado.";
-            } else {
-                if(barChartInstance) barChartInstance.destroy();
-                barChartInstance = new Chart(ctxBar, {
-                    type: 'bar',
-                    data: {
-                        labels: labels,
-                        datasets: [
-                            {
-                                label: 'Ingresos',
-                                data: ingresos,
-                                backgroundColor: colors.ingresos,
-                                borderRadius: 6,
-                            },
-                            {
-                                label: 'Egresos',
-                                data: egresos,
-                                backgroundColor: colors.egresos,
-                                borderRadius: 6,
-                            }
-                        ]
-                    },
-                    options: {
-                        responsive: true,
-                        maintainAspectRatio: false,
-                        plugins: {
-                            legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8 } },
-                            tooltip: { 
-                                callbacks: { label: (ctx) => `${ctx.dataset.label}: $${formatCurrency(ctx.raw)}` } 
-                            },
-                            datalabels: {
-                                color: '#111827',
-                                font: { weight: 'bold', size: 11 },
-                                formatter: (value, context) => {
-                                    if (!value || value === 0) return '';
-                                    // For this chart, the first dataset (index 0) is Ingresos (the total)
-                                    const totalIngresos = context.chart.data.datasets[0].data[context.dataIndex];
-                                    if (context.datasetIndex === 0) {
-                                        return '$' + formatCurrency(value); // Just show value for Ingresos
-                                    } else {
-                                        const pct = totalIngresos ? Math.round((value / totalIngresos) * 100) : 0;
-                                        return ['$' + formatCurrency(value), pct + '%'];
-                                    }
-                                },
-                                align: 'center',
-                                anchor: 'center'
-                            }
-                        },
-                        scales: {
-                            y: { 
-                                beginAtZero: true, 
-                                grid: { color: 'rgba(0,0,0,0.05)', drawBorder: false },
-                                ticks: { callback: (val) => '$' + val }
-                            },
-                            x: { grid: { display: false, drawBorder: false } }
-                        }
+            const getSucursalNombreFiltro = () => {
+                if (selectedSucursal.value === 'all' || !selectedSucursal.value) return 'Consolidado General (Todas las Sedes)';
+                const f = sucursalesLista.value.find(s => s.id === parseInt(selectedSucursal.value));
+                return f ? f.nombre : 'Sede Seleccionada';
+            };
+
+            const switchTab = (tab) => {
+                activeTab.value = tab;
+                setTimeout(() => {
+                    if (tab === 'financiero') {
+                        renderCharts();
+                        renderMensualCharts();
+                    } else if (tab === 'eficiencia') {
+                        renderEficienciaCharts();
                     }
-                });
-            }
+                }, 100);
+            };
 
-            // Setup Pie Chart
-            const ctxPie = document.getElementById('pieChart');
-            if(!ctxPie) {
-                globalError.value = "DOM Error: Canvas 'pieChart' no encontrado.";
-            } else {
-                if(pieChartInstance) pieChartInstance.destroy();
-                pieChartInstance = new Chart(ctxPie, {
-                    type: 'doughnut',
-                    data: {
-                        labels: labels,
-                        datasets: [{
-                            data: ingresos,
-                            backgroundColor: colors.pie.slice(0, labels.length),
-                            borderWidth: 0,
-                            hoverOffset: 4
-                        }]
-                    },
-                    options: {
-                        responsive: true,
-                        maintainAspectRatio: false,
-                        cutout: '65%',
-                        plugins: {
-                            datalabels: {
-                                display: false // Don't show datalabels inside the thin pie slices
-                            },
-                            legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, padding: 20 } },
-                            tooltip: { 
-                                callbacks: { 
-                                    label: (ctx) => {
-                                        const total = ctx.dataset.data.reduce((a,b)=>a+b,0);
-                                        const pct = total ? Math.round((ctx.raw / total) * 100) : 0;
-                                        return `${ctx.label}: $${formatCurrency(ctx.raw)} (${pct}%)`;
-                                    } 
-                                } 
-                            }
-                        }
-                    }
-                });
-            }
-            } catch (err) {
-                console.error("Error in renderCharts:", err);
-                globalError.value = "Error in renderCharts: " + err.message;
-            }
-        };
-
-        let mensualChartInstances = {};
-
-        const renderMensualCharts = () => {
-            try {
-                if(!dashboardMensual.value) return;
-
-                // Destroy existing charts
-                Object.values(mensualChartInstances).forEach(chart => {
-                    if (chart) chart.destroy();
-                });
-                mensualChartInstances = {};
-
-                const getMonthLabels = () => ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
-
-                const getCommonOptions = () => ({
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: {
-                        legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8 } },
-                        tooltip: {
-                            mode: 'index',
-                            intersect: false,
-                            callbacks: {
-                                label: (ctx) => `${ctx.dataset.label}: $${formatCurrency(ctx.raw)}`
-                            }
-                        },
-                        datalabels: {
-                            color: '#111827',
-                            font: { weight: 'bold', size: 10 },
-                            formatter: (value, context) => {
-                                if (!value || value === 0) return '';
-                                let total = 0;
-                                context.chart.data.datasets.forEach(ds => {
-                                    total += ds.data[context.dataIndex];
-                                });
-                                const pct = total ? Math.round((value / total) * 100) : 0;
-                                return ['$' + formatCurrency(value), pct + '%'];
-                            },
-                            align: 'center',
-                            anchor: 'center'
-                        }
-                    },
-                    scales: {
-                        x: { stacked: true, grid: { display: false } },
-                        y: { 
-                            stacked: true, 
-                            beginAtZero: true,
-                            ticks: { callback: (val) => '$' + val }
-                        }
-                    }
-                });
-
-                const buildDatasets = (data) => [
-                    {
-                        label: 'Egresos (Gastos y Costos)',
-                        data: data.map(d => d.egresos),
-                        backgroundColor: 'rgba(244, 63, 94, 0.8)', // rose-500
-                        borderRadius: 4
-                    },
-                    {
-                        label: 'Utilidad',
-                        data: data.map(d => d.utilidad),
-                        backgroundColor: 'rgba(16, 185, 129, 0.8)', // emerald-500
-                        borderRadius: 4
-                    }
-                ];
-
-                // 1. Render Consolidado
-                const ctxConsolidado = document.getElementById('mensualConsolidadoChart');
-                if (!ctxConsolidado) {
-                    globalError.value = "DOM Error: Canvas 'mensualConsolidadoChart' no encontrado.";
-                } else {
-                    mensualChartInstances['consolidado'] = new Chart(ctxConsolidado, {
-                        type: 'bar',
-                        data: {
-                            labels: getMonthLabels(),
-                            datasets: buildDatasets(dashboardMensual.value.consolidado)
-                        },
-                        options: getCommonOptions()
-                    });
+            const checkAuth = async () => {
+                const token = localStorage.getItem('token');
+                if(!token) {
+                    window.location.href = '/static/login.html';
+                    return;
                 }
+                try {
+                    const res = await axios.get('/api/users/me', { headers: {'Authorization': `Bearer ${token}`} });
+                    currentUser.value = res.data.username;
+                    role.value = res.data.role;
+                    if(role.value !== 'admin') {
+                        window.location.href = '/static/recepcion.html';
+                        return;
+                    }
+                    if(res.data.sucursal) {
+                        sucursalNombre.value = res.data.sucursal.nombre;
+                    } else {
+                        sucursalNombre.value = "Matriz / General";
+                    }
+                    fetchData();
+                } catch (err) {
+                    console.error(err);
+                    window.location.href = '/static/login.html';
+                }
+            };
 
-                // 2. Render Sucursales
-                dashboardMensual.value.sucursales.forEach(suc => {
-                    const canvasId = 'mensualChart_' + suc.nombre.replace(/\s+/g, '');
-                    const ctxSuc = document.getElementById(canvasId);
-                    if (ctxSuc) {
-                        mensualChartInstances[canvasId] = new Chart(ctxSuc, {
+            const logout = () => {
+                localStorage.removeItem('token');
+                window.location.href = '/static/login.html';
+            };
+
+            const fetchData = async () => {
+                loading.value = true;
+                const token = localStorage.getItem('token');
+                try {
+                    const [resEconomico, resMensual, resEficiencia] = await Promise.all([
+                        axios.get(`/api/dashboard/economico?mes=${selectedMes.value}&anio=${selectedAnio.value}`, {
+                            headers: {'Authorization': `Bearer ${token}`}
+                        }),
+                        axios.get(`/api/dashboard/economico/mensual?anio=${selectedAnio.value}`, {
+                            headers: {'Authorization': `Bearer ${token}`}
+                        }),
+                        axios.get(`/api/dashboard/eficiencia?mes=${selectedMes.value}&anio=${selectedAnio.value}&sucursal_id=${selectedSucursal.value}`, {
+                            headers: {'Authorization': `Bearer ${token}`}
+                        })
+                    ]);
+                    
+                    dashboardData.value = resEconomico.data;
+                    dashboardMensual.value = resMensual.data;
+                    eficienciaData.value = resEficiencia.data;
+                    if (resEficiencia.data.sucursales_lista) {
+                        sucursalesLista.value = resEficiencia.data.sucursales_lista;
+                    }
+
+                    setTimeout(() => {
+                        if (activeTab.value === 'financiero') {
+                            renderCharts();
+                            renderMensualCharts();
+                        } else {
+                            renderEficienciaCharts();
+                        }
+                    }, 150);
+                } catch(e) {
+                    console.error(e);
+                    globalError.value = "Error al obtener datos: " + e.message;
+                } finally {
+                    loading.value = false;
+                }
+            };
+            
+            // --- CHARTS: FINANCIERO ---
+            const renderCharts = () => {
+                try {
+                    if(!dashboardData.value) return;
+                    const detalles = dashboardData.value.detalles;
+                    const labels = detalles.map(d => d.sucursal_nombre);
+                    const ingresos = detalles.map(d => d.ingresos);
+                    const egresos = detalles.map(d => d.egresos);
+                    
+                    const colors = {
+                        ingresos: 'rgba(16, 185, 129, 0.85)',
+                        egresos: 'rgba(244, 63, 94, 0.85)',
+                        pie: [
+                            'rgba(99, 102, 241, 0.85)',
+                            'rgba(14, 165, 233, 0.85)',
+                            'rgba(245, 158, 11, 0.85)',
+                            'rgba(168, 85, 247, 0.85)'
+                        ]
+                    };
+
+                    const ctxBar = document.getElementById('barChart');
+                    if(ctxBar) {
+                        if(barChartInstance) barChartInstance.destroy();
+                        barChartInstance = new Chart(ctxBar, {
                             type: 'bar',
                             data: {
-                                labels: getMonthLabels(),
-                                datasets: buildDatasets(suc.data)
+                                labels: labels,
+                                datasets: [
+                                    { label: 'Ingresos', data: ingresos, backgroundColor: colors.ingresos, borderRadius: 6 },
+                                    { label: 'Egresos', data: egresos, backgroundColor: colors.egresos, borderRadius: 6 }
+                                ]
                             },
-                            options: getCommonOptions()
+                            options: {
+                                responsive: true,
+                                maintainAspectRatio: false,
+                                plugins: {
+                                    legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8 } },
+                                    tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: $${formatCurrency(ctx.raw)}` } },
+                                    datalabels: {
+                                        color: '#111827',
+                                        font: { weight: 'bold', size: 10 },
+                                        formatter: (val) => val ? '$' + formatCurrency(val) : '',
+                                        anchor: 'end', align: 'top'
+                                    }
+                                },
+                                scales: {
+                                    y: { beginAtZero: true, ticks: { callback: (val) => '$' + val } },
+                                    x: { grid: { display: false } }
+                                }
+                            }
                         });
                     }
+
+                    const ctxPie = document.getElementById('pieChart');
+                    if(ctxPie) {
+                        if(pieChartInstance) pieChartInstance.destroy();
+                        pieChartInstance = new Chart(ctxPie, {
+                            type: 'doughnut',
+                            data: {
+                                labels: labels,
+                                datasets: [{ data: ingresos, backgroundColor: colors.pie.slice(0, labels.length), borderWidth: 0 }]
+                            },
+                            options: {
+                                responsive: true,
+                                maintainAspectRatio: false,
+                                cutout: '65%',
+                                plugins: {
+                                    datalabels: { display: false },
+                                    legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, padding: 15 } },
+                                    tooltip: {
+                                        callbacks: {
+                                            label: (ctx) => {
+                                                const total = ctx.dataset.data.reduce((a,b)=>a+b,0);
+                                                const pct = total ? Math.round((ctx.raw / total) * 100) : 0;
+                                                return `${ctx.label}: $${formatCurrency(ctx.raw)} (${pct}%)`;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                    }
+                } catch (err) {
+                    console.error("Error in renderCharts:", err);
+                }
+            };
+
+            const renderMensualCharts = () => {
+                try {
+                    if(!dashboardMensual.value) return;
+                    Object.values(mensualChartInstances).forEach(c => { if(c) c.destroy(); });
+                    mensualChartInstances = {};
+
+                    const getMonthLabels = () => ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+                    const buildDatasets = (data) => [
+                        { label: 'Egresos', data: data.map(d => d.egresos), backgroundColor: 'rgba(244, 63, 94, 0.8)', borderRadius: 4 },
+                        { label: 'Utilidad', data: data.map(d => d.utilidad), backgroundColor: 'rgba(16, 185, 129, 0.8)', borderRadius: 4 }
+                    ];
+
+                    const ctxConsolidado = document.getElementById('mensualConsolidadoChart');
+                    if(ctxConsolidado) {
+                        mensualChartInstances['consolidado'] = new Chart(ctxConsolidado, {
+                            type: 'bar',
+                            data: { labels: getMonthLabels(), datasets: buildDatasets(dashboardMensual.value.consolidado) },
+                            options: {
+                                responsive: true,
+                                maintainAspectRatio: false,
+                                plugins: {
+                                    legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8 } },
+                                    datalabels: { display: false }
+                                },
+                                scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true, ticks: { callback: v => '$' + v } } }
+                            }
+                        });
+                    }
+
+                    dashboardMensual.value.sucursales.forEach(suc => {
+                        const canvasId = 'mensualChart_' + suc.nombre.replace(/\s+/g, '');
+                        const ctxSuc = document.getElementById(canvasId);
+                        if(ctxSuc) {
+                            mensualChartInstances[canvasId] = new Chart(ctxSuc, {
+                                type: 'bar',
+                                data: { labels: getMonthLabels(), datasets: buildDatasets(suc.data) },
+                                options: {
+                                    responsive: true,
+                                    maintainAspectRatio: false,
+                                    plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8 } }, datalabels: { display: false } },
+                                    scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true, ticks: { callback: v => '$' + v } } }
+                                }
+                            });
+                        }
+                    });
+                } catch(err) {
+                    console.error("Error in renderMensualCharts:", err);
+                }
+            };
+
+            // --- CHARTS: EFICIENCIA & PRODUCTIVIDAD ---
+            const renderEficienciaCharts = () => {
+                try {
+                    if (!eficienciaData.value) return;
+
+                    // 1. Chart Doctores
+                    const docCanvas = document.getElementById('doctorProdChart');
+                    if (docCanvas) {
+                        if (doctorProdChartInstance) doctorProdChartInstance.destroy();
+                        const topDocs = eficienciaData.value.doctores.slice(0, 7);
+                        const docLabels = topDocs.map(d => d.doctor_nombre.split(' ')[0] + ' ' + (d.doctor_nombre.split(' ')[1] || ''));
+                        const docProd = topDocs.map(d => d.produccion_total);
+                        const docPacs = topDocs.map(d => d.pacientes_unicos);
+
+                        doctorProdChartInstance = new Chart(docCanvas, {
+                            type: 'bar',
+                            data: {
+                                labels: docLabels,
+                                datasets: [
+                                    {
+                                        label: 'Producción ($)',
+                                        data: docProd,
+                                        backgroundColor: 'rgba(99, 102, 241, 0.85)',
+                                        borderRadius: 6,
+                                        yAxisID: 'y'
+                                    },
+                                    {
+                                        label: 'Pacientes Atendidos',
+                                        data: docPacs,
+                                        backgroundColor: 'rgba(14, 165, 233, 0.75)',
+                                        borderRadius: 6,
+                                        yAxisID: 'y1'
+                                    }
+                                ]
+                            },
+                            options: {
+                                responsive: true,
+                                maintainAspectRatio: false,
+                                plugins: {
+                                    legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8 } },
+                                    tooltip: {
+                                        callbacks: {
+                                            label: (ctx) => {
+                                                if (ctx.datasetIndex === 0) return `Producción: $${formatCurrency(ctx.raw)}`;
+                                                return `Pacientes: ${ctx.raw}`;
+                                            }
+                                        }
+                                    },
+                                    datalabels: {
+                                        color: '#374151',
+                                        font: { weight: 'bold', size: 9 },
+                                        formatter: (val, ctx) => {
+                                            if (!val) return '';
+                                            return ctx.datasetIndex === 0 ? '$' + formatCurrency(val) : val + ' pac';
+                                        },
+                                        anchor: 'end', align: 'top'
+                                    }
+                                },
+                                scales: {
+                                    y: {
+                                        type: 'linear', position: 'left', beginAtZero: true,
+                                        ticks: { callback: v => '$' + v }
+                                    },
+                                    y1: {
+                                        type: 'linear', position: 'right', beginAtZero: true,
+                                        grid: { drawOnChartArea: false },
+                                        ticks: { precision: 0 }
+                                    },
+                                    x: { grid: { display: false } }
+                                }
+                            }
+                        });
+                    }
+
+                    // 2. Chart Top Tratamientos
+                    const tratCanvas = document.getElementById('tratamientosChart');
+                    if (tratCanvas) {
+                        if (tratamientosChartInstance) tratamientosChartInstance.destroy();
+                        const topTrats = eficienciaData.value.top_tratamientos.slice(0, 5);
+                        const tratLabels = topTrats.map(t => t.nombre.length > 20 ? t.nombre.slice(0, 18) + '...' : t.nombre);
+                        const tratCant = topTrats.map(t => t.cantidad);
+
+                        tratamientosChartInstance = new Chart(tratCanvas, {
+                            type: 'doughnut',
+                            data: {
+                                labels: tratLabels,
+                                datasets: [{
+                                    data: tratCant,
+                                    backgroundColor: [
+                                        'rgba(99, 102, 241, 0.85)',
+                                        'rgba(14, 165, 233, 0.85)',
+                                        'rgba(16, 185, 129, 0.85)',
+                                        'rgba(245, 158, 11, 0.85)',
+                                        'rgba(236, 72, 153, 0.85)'
+                                    ],
+                                    borderWidth: 0
+                                }]
+                            },
+                            options: {
+                                responsive: true,
+                                maintainAspectRatio: false,
+                                cutout: '60%',
+                                plugins: {
+                                    datalabels: { display: false },
+                                    legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, font: { size: 10 } } },
+                                    tooltip: {
+                                        callbacks: {
+                                            label: (ctx) => `${ctx.label}: ${ctx.raw} tratamientos realizados`
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                    }
+                } catch(err) {
+                    console.error("Error in renderEficienciaCharts:", err);
+                }
+            };
+
+            const exportToExcel = () => {
+                const csvRows = [];
+                csvRows.push(['Sucursal', 'Ingresos', 'Egresos', 'Utilidad']);
+                dashboardData.value.detalles.forEach(d => {
+                    csvRows.push([d.sucursal_nombre, d.ingresos, d.egresos, d.utilidad]);
                 });
-            } catch (err) {
-                console.error("Error rendering mensual charts:", err);
-                globalError.value = "Error in renderMensualCharts: " + err.message;
-            }
-        };
+                csvRows.push(['TOTAL CONSOLIDADO', dashboardData.value.consolidado.ingresos, dashboardData.value.consolidado.egresos, dashboardData.value.consolidado.utilidad]);
+                
+                const csvContent = "data:text/csv;charset=utf-8," + csvRows.map(e => Object.values(e).join(",")).join("\n");
+                const link = document.createElement("a");
+                link.setAttribute("href", encodeURI(csvContent));
+                link.setAttribute("download", `Dashboard_Economico_${selectedMes.value}_${selectedAnio.value}.csv`);
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            };
 
-        const exportToExcel = () => {
-            // Simple CSV download
-            const csvRows = [];
-            csvRows.push(['Sucursal', 'Ingresos', 'Egresos', 'Utilidad']);
-            
-            dashboardData.value.detalles.forEach(d => {
-                csvRows.push([d.sucursal_nombre, d.ingresos, d.egresos, d.utilidad]);
+            const exportEficienciaExcel = () => {
+                if (!eficienciaData.value) return;
+                const csvRows = [];
+                csvRows.push(['--- REPORTE DE EFICIENCIA Y PRODUCTIVIDAD ---']);
+                csvRows.push(['Periodo:', `${meses[selectedMes.value - 1].text} ${selectedAnio.value}`]);
+                csvRows.push(['Sede:', getSucursalNombreFiltro()]);
+                csvRows.push([]);
+                csvRows.push(['METRICA', 'VALOR']);
+                csvRows.push(['Costo Operativo por Dolar Producido', '$' + eficienciaData.value.kpis.costo_por_dolar]);
+                csvRows.push(['Margen Operativo Neto', eficienciaData.value.kpis.margen_operativo_pct + '%']);
+                csvRows.push(['Ticket Promedio por Paciente', '$' + eficienciaData.value.kpis.ticket_promedio]);
+                csvRows.push(['Costo por Paciente Atendido', '$' + eficienciaData.value.kpis.costo_por_paciente]);
+                csvRows.push(['Tratamientos por Cita', eficienciaData.value.kpis.tratamientos_por_cita]);
+                csvRows.push(['Eficacia de Cobranza', eficienciaData.value.kpis.eficacia_cobranza_pct + '%']);
+                csvRows.push(['Total Pacientes Unicos', eficienciaData.value.kpis.pacientes_unicos]);
+                csvRows.push(['Total Citas Atendidas', eficienciaData.value.kpis.total_citas]);
+                csvRows.push(['Total Tratamientos Ejecutados', eficienciaData.value.kpis.total_tratamientos]);
+                csvRows.push([]);
+                csvRows.push(['RANKING DE DOCTORES']);
+                csvRows.push(['Doctor', 'Pacientes Unicos', 'Citas', 'Tratamientos', 'Produccion Total ($)', 'Promedio x Paciente ($)', '% Aportacion']);
+                eficienciaData.value.doctores.forEach(d => {
+                    csvRows.push([d.doctor_nombre, d.pacientes_unicos, d.total_citas, d.total_tratamientos, d.produccion_total, d.promedio_por_paciente, d.porcentaje_aportacion + '%']);
+                });
+
+                const csvContent = "data:text/csv;charset=utf-8," + csvRows.map(e => e.join(",")).join("\n");
+                const link = document.createElement("a");
+                link.setAttribute("href", encodeURI(csvContent));
+                link.setAttribute("download", `Reporte_Eficiencia_${selectedMes.value}_${selectedAnio.value}.csv`);
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            };
+
+            onMounted(() => {
+                Chart.register(ChartDataLabels);
+                checkAuth();
             });
-            csvRows.push(['TOTAL CONSOLIDADO', dashboardData.value.consolidado.ingresos, dashboardData.value.consolidado.egresos, dashboardData.value.consolidado.utilidad]);
-            
-            const csvContent = "data:text/csv;charset=utf-8," + csvRows.map(e => Object.values(e).join(",")).join("\n");
-            const encodedUri = encodeURI(csvContent);
-            const link = document.createElement("a");
-            link.setAttribute("href", encodedUri);
-            link.setAttribute("download", `Dashboard_Economico_${selectedMes.value}_${selectedAnio.value}.csv`);
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-        };
 
-        onMounted(() => {
-            Chart.register(ChartDataLabels);
-            checkAuth();
-        });
-
-        return {
-            globalError, currentUser, role, sucursalNombre, branchColorStyle, branchTextColor, logout,
-            meses, anios, selectedMes, selectedAnio, loading, dashboardData, dashboardMensual, fetchData, formatCurrency, exportToExcel
-        };
-    }
-}).mount('#app');
-</script>
+            return {
+                globalError, currentUser, role, sucursalNombre, branchColorStyle, branchTextColor, logout,
+                activeTab, switchTab, meses, anios, selectedMes, selectedAnio, selectedSucursal, sucursalesLista,
+                loading, dashboardData, dashboardMensual, eficienciaData, fetchData, formatCurrency,
+                getSucursalNombreFiltro, exportToExcel, exportEficienciaExcel
+            };
+        }
+    }).mount('#app');
+    </script>
 </body>
 </html>

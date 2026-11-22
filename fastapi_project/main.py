@@ -7192,6 +7192,243 @@ def get_dashboard_economico_mensual(
         "sucursales": list(sucursales_data.values())
     }
 
+
+@app.get("/api/dashboard/eficiencia")
+def get_dashboard_eficiencia(
+    mes: Optional[int] = Query(default=None),
+    anio: Optional[int] = Query(default=None),
+    sucursal_id: Optional[str] = Query(default=None),
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user)
+):
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="Acceso denegado")
+        
+    hoy = datetime.now()
+    target_mes = mes or hoy.month
+    target_anio = anio or hoy.year
+    
+    all_sucursales = session.exec(select(Sucursal)).all()
+    
+    if sucursal_id and str(sucursal_id).strip().lower() not in ("all", "0", ""):
+        selected_suc_id = int(sucursal_id)
+        target_sucs = [s for s in all_sucursales if s.id == selected_suc_id]
+    else:
+        selected_suc_id = None
+        target_sucs = all_sucursales
+
+    suc_ids = tuple([s.id for s in target_sucs]) or (0,)
+
+    # 1. Pagos recibidos
+    q_pagos = text("""
+        SELECT COALESCE(SUM(p.monto), 0)
+        FROM pago p
+        JOIN atencion a ON p.atencion_id = a.id
+        WHERE a.sucursal_id IN :suc_ids
+          AND EXTRACT(month FROM p.fecha) = :mes
+          AND EXTRACT(year FROM p.fecha) = :anio
+    """)
+    pagos = session.execute(q_pagos, {"suc_ids": suc_ids, "mes": target_mes, "anio": target_anio}).scalar() or 0
+
+    # Otros Ingresos
+    q_otros_ing = text("""
+        SELECT COALESCE(SUM(g.monto), 0)
+        FROM gasto g
+        WHERE g.sucursal_id IN :suc_ids
+          AND g.tipo = 'INGRESO'
+          AND EXTRACT(month FROM g.fecha) = :mes
+          AND EXTRACT(year FROM g.fecha) = :anio
+    """)
+    otros_ing = session.execute(q_otros_ing, {"suc_ids": suc_ids, "mes": target_mes, "anio": target_anio}).scalar() or 0
+
+    total_ingresos = float(pagos) + float(otros_ing)
+
+    # 2. Gastos operativos (excluye retiro de socios)
+    q_gastos = text("""
+        SELECT COALESCE(SUM(g.monto), 0)
+        FROM gasto g
+        WHERE g.sucursal_id IN :suc_ids
+          AND (g.tipo = 'EGRESO' OR g.tipo IS NULL)
+          AND (g.categoria != 'RETIRO SOCIOS' OR g.categoria IS NULL)
+          AND EXTRACT(month FROM g.fecha) = :mes
+          AND EXTRACT(year FROM g.fecha) = :anio
+    """)
+    egresos_operativos = float(session.execute(q_gastos, {"suc_ids": suc_ids, "mes": target_mes, "anio": target_anio}).scalar() or 0)
+
+    # 3. Producción valorada, pacientes y citas
+    q_prod = text("""
+        SELECT 
+            COALESCE(SUM(ad.precio_unitario * COALESCE(ad.cantidad, 1)), 0) as produccion_valorada,
+            COUNT(DISTINCT a.paciente_id) as pacientes_unicos,
+            COUNT(DISTINCT a.id) as total_citas,
+            COALESCE(SUM(COALESCE(ad.cantidad, 1)), 0) as total_tratamientos
+        FROM atencion a
+        JOIN atenciondetalle ad ON a.id = ad.atencion_id
+        WHERE a.sucursal_id IN :suc_ids
+          AND EXTRACT(month FROM a.fecha) = :mes
+          AND EXTRACT(year FROM a.fecha) = :anio
+    """)
+    prod_row = session.execute(q_prod, {"suc_ids": suc_ids, "mes": target_mes, "anio": target_anio}).first()
+    produccion_valorada = float(prod_row.produccion_valorada) if prod_row else 0.0
+    pacientes_unicos = prod_row.pacientes_unicos if prod_row else 0
+    total_citas = prod_row.total_citas if prod_row else 0
+    total_tratamientos = int(prod_row.total_tratamientos) if prod_row else 0
+
+    utilidad_operativa = total_ingresos - egresos_operativos
+    costo_por_dolar = round(egresos_operativos / total_ingresos, 2) if total_ingresos > 0 else 0.0
+    margen_operativo_pct = round((utilidad_operativa / total_ingresos) * 100, 1) if total_ingresos > 0 else 0.0
+    ticket_promedio = round(total_ingresos / pacientes_unicos, 2) if pacientes_unicos > 0 else 0.0
+    produccion_promedio = round(produccion_valorada / pacientes_unicos, 2) if pacientes_unicos > 0 else 0.0
+    costo_por_paciente = round(egresos_operativos / pacientes_unicos, 2) if pacientes_unicos > 0 else 0.0
+    tratamientos_por_cita = round(total_tratamientos / total_citas, 2) if total_citas > 0 else 0.0
+    eficacia_cobranza_pct = round((total_ingresos / produccion_valorada) * 100, 1) if produccion_valorada > 0 else 100.0
+
+    # 4. Desglose por Doctor
+    q_doctores = text("""
+        SELECT 
+            COALESCE(d.id, 0) as doctor_id,
+            COALESCE(d.nombres || ' ' || d.apellidos, 'Sin Asignar') as doctor_nombre,
+            COUNT(DISTINCT a.paciente_id) as pacientes_unicos,
+            COUNT(DISTINCT a.id) as total_citas,
+            COALESCE(SUM(COALESCE(ad.cantidad, 1)), 0) as total_tratamientos,
+            COALESCE(SUM(ad.precio_unitario * COALESCE(ad.cantidad, 1)), 0) as produccion_total
+        FROM atencion a
+        JOIN atenciondetalle ad ON a.id = ad.atencion_id
+        LEFT JOIN doctor d ON ad.doctor_id = d.id
+        WHERE a.sucursal_id IN :suc_ids
+          AND EXTRACT(month FROM a.fecha) = :mes
+          AND EXTRACT(year FROM a.fecha) = :anio
+        GROUP BY d.id, d.nombres, d.apellidos
+        ORDER BY produccion_total DESC
+    """)
+    doc_rows = session.execute(q_doctores, {"suc_ids": suc_ids, "mes": target_mes, "anio": target_anio}).fetchall()
+    doctores_data = []
+    for r in doc_rows:
+        p_tot = float(r.produccion_total)
+        p_unic = r.pacientes_unicos or 0
+        prom_p = round(p_tot / p_unic, 2) if p_unic > 0 else 0.0
+        aport_pct = round((p_tot / produccion_valorada) * 100, 1) if produccion_valorada > 0 else 0.0
+        doctores_data.append({
+            "doctor_id": r.doctor_id,
+            "doctor_nombre": r.doctor_nombre,
+            "pacientes_unicos": p_unic,
+            "total_citas": r.total_citas or 0,
+            "total_tratamientos": int(r.total_tratamientos or 0),
+            "produccion_total": p_tot,
+            "promedio_por_paciente": prom_p,
+            "porcentaje_aportacion": aport_pct
+        })
+
+    # 5. Top Tratamientos
+    q_top = text("""
+        SELECT 
+            t.id, t.nombre, t.codigo,
+            COALESCE(SUM(COALESCE(ad.cantidad, 1)), 0) as cantidad,
+            COALESCE(SUM(ad.precio_unitario * COALESCE(ad.cantidad, 1)), 0) as valor_total
+        FROM atencion a
+        JOIN atenciondetalle ad ON a.id = ad.atencion_id
+        JOIN tratamiento t ON ad.tratamiento_id = t.id
+        WHERE a.sucursal_id IN :suc_ids
+          AND EXTRACT(month FROM a.fecha) = :mes
+          AND EXTRACT(year FROM a.fecha) = :anio
+        GROUP BY t.id, t.nombre, t.codigo
+        ORDER BY cantidad DESC
+        LIMIT 10
+    """)
+    top_rows = session.execute(q_top, {"suc_ids": suc_ids, "mes": target_mes, "anio": target_anio}).fetchall()
+    top_tratamientos = [{
+        "id": r.id,
+        "nombre": r.nombre,
+        "codigo": r.codigo,
+        "cantidad": int(r.cantidad),
+        "valor_total": float(r.valor_total)
+    } for r in top_rows]
+
+    # 6. Comparativo por sucursal si es consolidado
+    sucursales_comp = []
+    if not selected_suc_id:
+        for s in all_sucursales:
+            s_id = s.id
+            p_s = session.execute(text("""
+                SELECT COALESCE(SUM(p.monto), 0)
+                FROM pago p JOIN atencion a ON p.atencion_id = a.id
+                WHERE a.sucursal_id = :sid AND EXTRACT(month FROM p.fecha) = :mes AND EXTRACT(year FROM p.fecha) = :anio
+            """), {"sid": s_id, "mes": target_mes, "anio": target_anio}).scalar() or 0
+            oi_s = session.execute(text("""
+                SELECT COALESCE(SUM(g.monto), 0)
+                FROM gasto g
+                WHERE g.sucursal_id = :sid AND g.tipo = 'INGRESO' AND EXTRACT(month FROM g.fecha) = :mes AND EXTRACT(year FROM g.fecha) = :anio
+            """), {"sid": s_id, "mes": target_mes, "anio": target_anio}).scalar() or 0
+            ing_s = float(p_s) + float(oi_s)
+
+            egr_s = float(session.execute(text("""
+                SELECT COALESCE(SUM(g.monto), 0)
+                FROM gasto g
+                WHERE g.sucursal_id = :sid AND (g.tipo = 'EGRESO' OR g.tipo IS NULL) AND (g.categoria != 'RETIRO SOCIOS' OR g.categoria IS NULL) AND EXTRACT(month FROM g.fecha) = :mes AND EXTRACT(year FROM g.fecha) = :anio
+            """), {"sid": s_id, "mes": target_mes, "anio": target_anio}).scalar() or 0)
+
+            prow = session.execute(text("""
+                SELECT 
+                    COALESCE(SUM(ad.precio_unitario * COALESCE(ad.cantidad, 1)), 0) as prod,
+                    COUNT(DISTINCT a.paciente_id) as pacs,
+                    COUNT(DISTINCT a.id) as citas,
+                    COALESCE(SUM(COALESCE(ad.cantidad, 1)), 0) as trats
+                FROM atencion a JOIN atenciondetalle ad ON a.id = ad.atencion_id
+                WHERE a.sucursal_id = :sid AND EXTRACT(month FROM a.fecha) = :mes AND EXTRACT(year FROM a.fecha) = :anio
+            """), {"sid": s_id, "mes": target_mes, "anio": target_anio}).first()
+            prod_s = float(prow.prod) if prow else 0.0
+            pacs_s = prow.pacs if prow else 0
+            citas_s = prow.citas if prow else 0
+            trats_s = int(prow.trats) if prow else 0
+
+            c_dolar_s = round(egr_s / ing_s, 2) if ing_s > 0 else 0.0
+            c_pac_s = round(egr_s / pacs_s, 2) if pacs_s > 0 else 0.0
+            ticket_s = round(ing_s / pacs_s, 2) if pacs_s > 0 else 0.0
+            margen_s = round(((ing_s - egr_s) / ing_s) * 100, 1) if ing_s > 0 else 0.0
+
+            sucursales_comp.append({
+                "sucursal_id": s_id,
+                "sucursal_nombre": s.nombre,
+                "ingresos": ing_s,
+                "egresos": egr_s,
+                "utilidad": ing_s - egr_s,
+                "produccion": prod_s,
+                "pacientes_unicos": pacs_s,
+                "citas_totales": citas_s,
+                "tratamientos_totales": trats_s,
+                "costo_por_dolar": c_dolar_s,
+                "costo_por_paciente": c_pac_s,
+                "ticket_promedio": ticket_s,
+                "margen_operativo_pct": margen_s
+            })
+
+    return {
+        "mes": target_mes,
+        "anio": target_anio,
+        "sucursal_id": selected_suc_id,
+        "sucursales_lista": [{"id": s.id, "nombre": s.nombre} for s in all_sucursales],
+        "kpis": {
+            "ingresos_cobrados": total_ingresos,
+            "egresos_operativos": egresos_operativos,
+            "utilidad_operativa": utilidad_operativa,
+            "produccion_valorada": produccion_valorada,
+            "pacientes_unicos": pacientes_unicos,
+            "total_citas": total_citas,
+            "total_tratamientos": total_tratamientos,
+            "costo_por_dolar": costo_por_dolar,
+            "margen_operativo_pct": margen_operativo_pct,
+            "ticket_promedio": ticket_promedio,
+            "produccion_promedio": produccion_promedio,
+            "costo_por_paciente": costo_por_paciente,
+            "tratamientos_por_cita": tratamientos_por_cita,
+            "eficacia_cobranza_pct": eficacia_cobranza_pct
+        },
+        "doctores": doctores_data,
+        "top_tratamientos": top_tratamientos,
+        "sucursales_comparativo": sucursales_comp
+    }
+
+
 # --- END API ROUTES ---
 
 if __name__ == "__main__":
