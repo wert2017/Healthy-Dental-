@@ -1,13 +1,42 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlmodel import Session, select
 from typing import List, Optional
 from datetime import datetime
 from pydantic import BaseModel
+from jose import JWTError, jwt
 from database import get_session
 from models import Proveedor, Insumo, InventarioBodega, Sucursal, Bodega, InventarioDoctor, Compra, DetalleCompra, Gasto, Receta, Tratamiento, User
 from cierres_service import check_periodo_abierto
 
 router = APIRouter(prefix="/api/inventario", tags=["inventario"])
+
+COMPRA_EDIT_HOURS = 24
+_JWT_SECRET_KEY = "super_secret_key_change_this_in_production"
+_JWT_ALGORITHM = "HS256"
+
+def _get_current_user_from_request(request: Request, session: Session) -> User:
+    auth_header = request.headers.get("Authorization") or ""
+    token = None
+    if auth_header.lower().startswith("bearer "):
+        token = auth_header.split(" ", 1)[1].strip()
+    if not token:
+        token = request.cookies.get("access_token") or request.cookies.get("token")
+    if not token:
+        raise HTTPException(status_code=401, detail="No autenticado")
+    try:
+        payload = jwt.decode(token, _JWT_SECRET_KEY, algorithms=[_JWT_ALGORITHM])
+        username = payload.get("sub")
+        sucursal_id_token = payload.get("sucursal_id")
+        if not username:
+            raise HTTPException(status_code=401, detail="Token inválido")
+    except JWTError:
+        raise HTTPException(status_code=401, detail="Token inválido o expirado")
+    user = session.exec(select(User).where(User.username == username)).first()
+    if not user:
+        raise HTTPException(status_code=401, detail="Usuario no encontrado")
+    if sucursal_id_token:
+        user.sucursal_id = sucursal_id_token
+    return user
 
 # --- SCHEMAS ---
 class MovimientoRequest(BaseModel):
@@ -538,15 +567,25 @@ def list_compras(sucursal_id: Optional[int] = None, session: Session = Depends(g
         query = query.join(Bodega, Compra.bodega_id == Bodega.id).where(Bodega.sucursal_id == sucursal_id)
     compras = session.exec(query.order_by(Compra.fecha.desc())).all()
     res = []
+    now = datetime.now()
     for c in compras:
         prov = session.get(Proveedor, c.proveedor_id)
         bod = session.get(Bodega, c.bodega_id)
+        gasto_link = session.get(Gasto, c.gasto_id) if c.gasto_id else None
         detalles_count = len(session.exec(select(DetalleCompra).where(DetalleCompra.compra_id == c.id)).all())
         suc_id = bod.sucursal_id if bod else None
         suc_nom = session.get(Sucursal, suc_id).nombre if suc_id else ""
+        elapsed_secs = (now - c.fecha).total_seconds() if c.fecha else 999999
+        horas_trans = round(max(0.0, elapsed_secs) / 3600.0, 1)
+        editable_24h = elapsed_secs <= (COMPRA_EDIT_HOURS * 3600)
         res.append({
             "id": c.id,
             "fecha": c.fecha.strftime("%Y-%m-%d %H:%M") if c.fecha else "-",
+            "fecha_iso": c.fecha.isoformat() if c.fecha else None,
+            "horas_transcurridas": horas_trans,
+            "editable_24h": editable_24h,
+            "metodo_pago": gasto_link.metodo_pago if gasto_link and gasto_link.metodo_pago else "TRANSFERENCIA",
+            "proveedor_id": c.proveedor_id,
             "proveedor": prov.nombre if prov else "Desconocido",
             "proveedor_ruc": prov.ruc if prov else "",
             "bodega_id": c.bodega_id,
@@ -612,10 +651,16 @@ def get_compra_detalle(compra_id: int, session: Session = Depends(get_session)):
             "total_linea": tot
         })
         
+    gasto_link = session.get(Gasto, compra.gasto_id) if compra.gasto_id else None
+    elapsed_secs = (datetime.now() - compra.fecha).total_seconds() if compra.fecha else 999999
     return {
         "id": compra.id,
         "fecha": compra.fecha.strftime("%Y-%m-%d %H:%M") if compra.fecha else "-",
+        "fecha_iso": compra.fecha.isoformat() if compra.fecha else None,
         "fecha_completa": compra.fecha.strftime("%d/%m/%Y a las %H:%M") if compra.fecha else "-",
+        "horas_transcurridas": round(max(0.0, elapsed_secs) / 3600.0, 1),
+        "editable_24h": elapsed_secs <= (COMPRA_EDIT_HOURS * 3600),
+        "metodo_pago": gasto_link.metodo_pago if gasto_link and gasto_link.metodo_pago else "TRANSFERENCIA",
         "tipo_documento": compra.tipo_documento or "Factura",
         "numero_documento": compra.numero_documento or "S/N",
         "numero_autorizacion": compra.numero_autorizacion or "",
@@ -806,4 +851,185 @@ def registrar_compra(req: CompraRequest, session: Session = Depends(get_session)
         "subtotal_sin_impuestos": final_subtotal_sin_imp,
         "monto_iva": final_monto_iva,
         "mensaje": "Compra e inventario registrados exitosamente con desglose de IVA"
+    }
+
+
+@router.put("/compras/{compra_id}")
+def editar_compra(
+    compra_id: int,
+    req: CompraRequest,
+    request: Request,
+    session: Session = Depends(get_session)
+):
+    user = _get_current_user_from_request(request, session)
+    if user.role not in ("admin", "recepcion"):
+        raise HTTPException(status_code=403, detail="No tienes permisos para editar compras")
+
+    compra = session.get(Compra, compra_id)
+    if not compra:
+        raise HTTPException(status_code=404, detail="Factura o recepción de compra no encontrada")
+
+    old_bodega = session.get(Bodega, compra.bodega_id) if compra.bodega_id else None
+    old_sucursal_id = old_bodega.sucursal_id if old_bodega else None
+
+    # Validar que el mes de la compra siga abierto
+    check_periodo_abierto(session, compra.fecha or datetime.now(), sucursal_id=old_sucursal_id)
+
+    # Validar sucursal y bloqueo de 24 horas para usuarios que no son admin (ej. recepcion)
+    if user.role != "admin":
+        if old_sucursal_id and user.sucursal_id and int(old_sucursal_id) != int(user.sucursal_id):
+            raise HTTPException(status_code=403, detail="No tienes permiso para editar compras de otra sucursal")
+        if compra.fecha:
+            elapsed = datetime.now() - compra.fecha
+            if elapsed.total_seconds() > COMPRA_EDIT_HOURS * 3600:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Esta compra ya no se puede editar. Solo se permiten cambios dentro de las primeras {COMPRA_EDIT_HOURS} horas del registro."
+                )
+
+    proveedor = session.get(Proveedor, req.proveedor_id)
+    if not proveedor:
+        raise HTTPException(status_code=404, detail="Proveedor no encontrado")
+
+    new_bodega = session.get(Bodega, req.bodega_id)
+    if not new_bodega:
+        raise HTTPException(status_code=404, detail="Bodega no encontrada")
+
+    if user.role != "admin" and user.sucursal_id and int(new_bodega.sucursal_id) != int(user.sucursal_id):
+        raise HTTPException(status_code=403, detail="No puedes asignar la compra a una bodega de otra sucursal")
+
+    # 1. Revertir stock de los detalles anteriores y eliminar detalles antiguos
+    old_detalles = session.exec(select(DetalleCompra).where(DetalleCompra.compra_id == compra.id)).all()
+    for old_d in old_detalles:
+        if compra.bodega_id:
+            inv_old = session.exec(select(InventarioBodega).where(
+                InventarioBodega.bodega_id == compra.bodega_id,
+                InventarioBodega.insumo_id == old_d.insumo_id
+            )).first()
+            if inv_old:
+                inv_old.stock_actual = max(0, int(inv_old.stock_actual or 0) - int(old_d.cantidad or 0))
+                session.add(inv_old)
+        session.delete(old_d)
+
+    # 2. Recalcular nuevos subtotales, IVA y total
+    calc_subtotal_15 = 0.0
+    calc_subtotal_0 = 0.0
+    calc_monto_iva = 0.0
+    detalles_procesados = []
+
+    for d in req.detalles:
+        insumo = session.get(Insumo, d.insumo_id)
+        if not insumo:
+            continue
+
+        cant = float(d.cantidad)
+        pu = float(d.precio_unitario)
+        desc = float(d.descuento or 0.0)
+        subt = max(0.0, (cant * pu) - desc)
+
+        tiene_iva = d.tiene_iva if d.tiene_iva is not None else insumo.tiene_iva
+        iva_pct = float(d.iva_porcentaje if d.iva_porcentaje is not None else (insumo.iva_porcentaje or 15.0))
+
+        if tiene_iva and iva_pct > 0:
+            m_iva = round(subt * (iva_pct / 100.0), 2)
+            calc_subtotal_15 += subt
+            calc_monto_iva += m_iva
+        else:
+            m_iva = 0.0
+            calc_subtotal_0 += subt
+
+        tot_lin = subt + m_iva
+        detalles_procesados.append({
+            "insumo_id": d.insumo_id,
+            "cantidad": d.cantidad,
+            "precio_unitario": pu,
+            "descuento": desc,
+            "subtotal": subt,
+            "tiene_iva": tiene_iva,
+            "iva_porcentaje": iva_pct,
+            "monto_iva": m_iva,
+            "total_linea": tot_lin
+        })
+
+    if not detalles_procesados:
+        raise HTTPException(status_code=400, detail="Debe incluir al menos un producto válido")
+
+    final_subtotal_15 = float(req.subtotal_15) if req.subtotal_15 is not None and req.subtotal_15 > 0 else round(calc_subtotal_15, 2)
+    final_subtotal_0 = float(req.subtotal_0) if req.subtotal_0 is not None and req.subtotal_0 > 0 else round(calc_subtotal_0, 2)
+    final_subtotal_sin_imp = round(final_subtotal_15 + final_subtotal_0, 2)
+    final_monto_iva = float(req.monto_iva) if req.monto_iva is not None and req.monto_iva > 0 else round(calc_monto_iva, 2)
+    final_descuento = float(req.descuento or 0.0)
+
+    if req.monto_total is not None and req.monto_total > 0:
+        final_monto_total = float(req.monto_total)
+    else:
+        final_monto_total = round(final_subtotal_sin_imp + final_monto_iva, 2)
+
+    # 3. Actualizar Compra (preservando compra.fecha original para el reloj de 24h)
+    compra.proveedor_id = req.proveedor_id
+    compra.bodega_id = req.bodega_id
+    compra.tipo_documento = req.tipo_documento
+    compra.numero_documento = req.numero_documento
+    compra.numero_autorizacion = req.numero_autorizacion
+    compra.subtotal_15 = final_subtotal_15
+    compra.subtotal_0 = final_subtotal_0
+    compra.subtotal_sin_impuestos = final_subtotal_sin_imp
+    compra.iva_porcentaje = req.iva_porcentaje or 15.0
+    compra.monto_iva = final_monto_iva
+    compra.descuento = final_descuento
+    compra.monto_total = final_monto_total
+    compra.observaciones = req.observaciones
+    session.add(compra)
+
+    # 4. Insertar nuevos detalles y sumar nuevo stock en bodega
+    for det in detalles_procesados:
+        detalle_db = DetalleCompra(
+            compra_id=compra.id,
+            insumo_id=det["insumo_id"],
+            cantidad=det["cantidad"],
+            precio_unitario=det["precio_unitario"],
+            descuento=det["descuento"],
+            subtotal=det["subtotal"],
+            tiene_iva=det["tiene_iva"],
+            iva_porcentaje=det["iva_porcentaje"],
+            monto_iva=det["monto_iva"],
+            total_linea=det["total_linea"]
+        )
+        session.add(detalle_db)
+
+        inv_new = session.exec(select(InventarioBodega).where(
+            InventarioBodega.bodega_id == req.bodega_id,
+            InventarioBodega.insumo_id == det["insumo_id"]
+        )).first()
+        if not inv_new:
+            inv_new = InventarioBodega(
+                bodega_id=req.bodega_id,
+                insumo_id=det["insumo_id"],
+                stock_actual=0
+            )
+            session.add(inv_new)
+        inv_new.stock_actual += int(det["cantidad"])
+        session.add(inv_new)
+
+    # 5. Sincronizar el Gasto asociado en Egresos/Gastos
+    if compra.gasto_id:
+        gasto = session.get(Gasto, compra.gasto_id)
+        if gasto:
+            desc_doc = f"{req.tipo_documento} {req.numero_documento}" if req.numero_documento else req.tipo_documento
+            detalle_tributario = f"(Subt: ${final_subtotal_sin_imp:.2f}, IVA: ${final_monto_iva:.2f}, Total: ${final_monto_total:.2f})"
+            gasto.descripcion = f"COMPRA INVENTARIO - {desc_doc} - {proveedor.nombre} {detalle_tributario}"
+            gasto.monto = final_monto_total
+            gasto.metodo_pago = req.metodo_pago
+            gasto.sucursal_id = new_bodega.sucursal_id
+            session.add(gasto)
+
+    session.commit()
+    return {
+        "status": "ok",
+        "compra_id": compra.id,
+        "gasto_id": compra.gasto_id,
+        "monto_total": final_monto_total,
+        "subtotal_sin_impuestos": final_subtotal_sin_imp,
+        "monto_iva": final_monto_iva,
+        "mensaje": "Compra actualizada y stock/gasto sincronizados exitosamente"
     }

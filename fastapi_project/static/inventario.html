@@ -751,7 +751,21 @@
                 <!-- TAB: COMPRAS / RECEPCIÓN DE FACTURAS -->
                 <div v-show="currentTab === 'compras'" class="max-w-6xl mx-auto space-y-8">
                     <!-- Formulario de Compra -->
-                    <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 md:p-8">
+                    <div id="form-compra-card" class="bg-white rounded-2xl shadow-sm border p-6 md:p-8" :class="editandoCompraId ? 'border-amber-400 ring-2 ring-amber-200' : 'border-gray-100'">
+                        <!-- Banner Modo Edición -->
+                        <div v-if="editandoCompraId" class="mb-5 p-3.5 rounded-xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-3">
+                            <div class="flex items-center gap-2.5 text-amber-900">
+                                <i class="fa-solid fa-pen-to-square text-amber-600 text-lg"></i>
+                                <div>
+                                    <div class="text-sm font-extrabold">Editando Compra #{{ editandoCompraId }} — {{ editandoCompraDoc }}</div>
+                                    <div class="text-xs text-amber-700">Al guardar, se recalcularán automáticamente el stock en bodega y el gasto asociado en Egresos/Gastos.</div>
+                                </div>
+                            </div>
+                            <button type="button" @click="cancelarEdicionCompra" class="px-3.5 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-800 hover:bg-amber-100 text-xs font-bold transition-colors">
+                                <i class="fa-solid fa-xmark mr-1"></i> Cancelar Edición
+                            </button>
+                        </div>
+
                         <div class="mb-6 border-b border-gray-100 pb-5 flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
                             <div>
                                 <h2 class="text-2xl font-bold text-gray-800 flex items-center">
@@ -1064,11 +1078,16 @@
                                 </div>
                             </div>
 
-                            <div class="pt-4 flex justify-end">
-                                <button type="submit" :disabled="guardando || formCompra.detalles.length === 0 || totalFinalCompra <= 0" class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white px-8 py-3.5 rounded-xl font-bold shadow-md hover:shadow-lg transition-all flex items-center text-base">
+                            <div class="pt-4 flex flex-wrap justify-end gap-3">
+                                <button v-if="editandoCompraId" type="button" @click="cancelarEdicionCompra" class="bg-gray-100 hover:bg-gray-200 text-gray-700 px-6 py-3.5 rounded-xl font-bold transition-all flex items-center text-sm">
+                                    <i class="fa-solid fa-xmark mr-2"></i> Cancelar Edición
+                                </button>
+                                <button type="submit" :disabled="guardando || formCompra.detalles.length === 0 || totalFinalCompra <= 0"
+                                    class="text-white px-8 py-3.5 rounded-xl font-bold shadow-md hover:shadow-lg transition-all flex items-center text-base"
+                                    :class="editandoCompraId ? 'bg-amber-600 hover:bg-amber-700 disabled:bg-amber-300' : 'bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300'">
                                     <i v-if="guardando" class="fa-solid fa-spinner fa-spin mr-2.5"></i>
-                                    <i v-else class="fa-solid fa-check-double mr-2.5"></i>
-                                    Guardar Compra e Ingresar a Bodega (${{ totalFinalCompra.toFixed(2) }})
+                                    <i v-else :class="editandoCompraId ? 'fa-solid fa-floppy-disk mr-2.5' : 'fa-solid fa-check-double mr-2.5'"></i>
+                                    {{ editandoCompraId ? 'Guardar Cambios de Factura' : 'Guardar Compra e Ingresar a Bodega' }} (${{ totalFinalCompra.toFixed(2) }})
                                 </button>
                             </div>
                         </form>
@@ -1130,12 +1149,26 @@
                                         <td class="p-3 text-right font-bold text-emerald-700">${{ Number(c.monto_iva || 0).toFixed(2) }}</td>
                                         <td class="p-3 text-right font-black text-gray-900 text-sm">${{ Number(c.monto_total || 0).toFixed(2) }}</td>
                                         <td class="p-3 text-center whitespace-nowrap">
-                                            <button type="button" @click="abrirInformeRecepcion(c.id)" 
-                                                    class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-all hover:shadow active:scale-95 cursor-pointer"
-                                                    title="Ver Informe y Acta de Recepción de Mercadería">
-                                                <i class="fa-solid fa-file-invoice"></i>
-                                                <span>Ver Recepción</span>
-                                            </button>
+                                            <div class="inline-flex items-center gap-1.5">
+                                                <button type="button" @click="abrirInformeRecepcion(c.id)" 
+                                                        class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-all hover:shadow active:scale-95 cursor-pointer"
+                                                        title="Ver Informe y Acta de Recepción de Mercadería">
+                                                    <i class="fa-solid fa-file-invoice"></i>
+                                                    <span>Ver Recepción</span>
+                                                </button>
+                                                <button v-if="puedeEditarCompra(c)" type="button" @click="iniciarEdicionCompra(c)"
+                                                        class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-amber-800 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-lg transition-all active:scale-95 cursor-pointer"
+                                                        :title="usuario && usuario.role === 'admin' ? 'Editar factura y stock' : 'Editable dentro de las primeras 24 horas'">
+                                                    <i class="fa-solid fa-pen-to-square"></i>
+                                                    <span>Editar</span>
+                                                </button>
+                                                <span v-else
+                                                      class="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-gray-400 bg-gray-100 border border-gray-200 rounded-lg cursor-not-allowed"
+                                                      title="Bloqueada: solo se puede editar dentro de las primeras 24 horas del registro">
+                                                    <i class="fa-solid fa-lock text-[10px]"></i>
+                                                    <span>Bloqueada</span>
+                                                </span>
+                                            </div>
                                         </td>
                                     </tr>
                                     <tr v-if="comprasFiltradasPorSucursal.length === 0">
@@ -2885,14 +2918,27 @@
                             }))
                         };
 
-                        const res = await axios.post('/api/inventario/compras', payload);
-                        
-                        Swal.fire({
-                            icon: 'success',
-                            title: '¡Factura Registrada con Éxito!',
-                            html: `Se registró la compra por un total de <b>$${Number(res.data.monto_total || totalFinalCompra.value).toFixed(2)}</b>.<br>El inventario ha ingresado a bodega y el gasto se ha cargado en los egresos.`,
-                            confirmButtonColor: '#2563eb'
-                        });
+                        let res;
+                        const fueEdicion = Boolean(editandoCompraId.value);
+                        if (fueEdicion) {
+                            res = await axios.put(`/api/inventario/compras/${editandoCompraId.value}`, payload);
+                            Swal.fire({
+                                icon: 'success',
+                                title: '¡Factura Actualizada con Éxito!',
+                                html: `Se actualizó la compra por un total de <b>$${Number(res.data.monto_total || totalFinalCompra.value).toFixed(2)}</b>.<br>El stock en bodega y el gasto en Egresos/Gastos fueron sincronizados.`,
+                                confirmButtonColor: '#d97706'
+                            });
+                            editandoCompraId.value = null;
+                            editandoCompraDoc.value = '';
+                        } else {
+                            res = await axios.post('/api/inventario/compras', payload);
+                            Swal.fire({
+                                icon: 'success',
+                                title: '¡Factura Registrada con Éxito!',
+                                html: `Se registró la compra por un total de <b>$${Number(res.data.monto_total || totalFinalCompra.value).toFixed(2)}</b>.<br>El inventario ha ingresado a bodega y el gasto se ha cargado en los egresos.`,
+                                confirmButtonColor: '#2563eb'
+                            });
+                        }
                         
                         // Limpiar formulario para nuevo registro
                         formCompra.value.numero_documento = '';
@@ -2913,11 +2959,78 @@
                         
                     } catch (err) {
                         console.error(err);
-                        const msg = err.response?.data?.detail || "Error interno al registrar la compra.";
-                        Swal.fire({ icon: 'error', title: 'Error al registrar', text: msg });
+                        const msg = err.response?.data?.detail || "Error interno al guardar la compra.";
+                        Swal.fire({ icon: 'error', title: 'Error al guardar', text: msg });
                     } finally {
                         guardando.value = false;
                     }
+                };
+
+                const editandoCompraId = ref(null);
+                const editandoCompraDoc = ref('');
+
+                const puedeEditarCompra = (c) => {
+                    if (usuario.value && usuario.value.role === 'admin') return true;
+                    return Boolean(c && c.editable_24h);
+                };
+
+                const iniciarEdicionCompra = async (c) => {
+                    if (!puedeEditarCompra(c)) {
+                        Swal.fire({
+                            icon: 'warning',
+                            title: 'Compra Bloqueada',
+                            text: 'Solo se permiten editar compras dentro de las primeras 24 horas del registro.'
+                        });
+                        return;
+                    }
+                    try {
+                        const res = await axios.get(`/api/inventario/compras/${c.id}`);
+                        const det = res.data;
+                        editandoCompraId.value = det.id;
+                        editandoCompraDoc.value = `${det.tipo_documento || 'Factura'} ${det.numero_documento || ''}`.trim();
+
+                        formCompra.value.proveedor_id = det.proveedor?.id || '';
+                        formCompra.value.bodega_id = det.bodega?.id || formCompra.value.bodega_id;
+                        formCompra.value.tipo_documento = det.tipo_documento || 'Factura';
+                        formCompra.value.numero_documento = det.numero_documento && det.numero_documento !== 'S/N' ? det.numero_documento : '';
+                        formCompra.value.numero_autorizacion = det.numero_autorizacion || '';
+                        formCompra.value.metodo_pago = det.metodo_pago || 'TRANSFERENCIA';
+                        formCompra.value.observaciones = det.observaciones || '';
+                        formCompra.value.ajuste_manual_total = false;
+                        formCompra.value.total_manual = null;
+
+                        formCompra.value.detalles = (det.items || []).map(it => ({
+                            insumo_id: it.insumo_id,
+                            busqueda: `[${it.codigo || 'S/C'}] ${it.nombre} (${it.unidad_medida || 'Unidad'})`,
+                            mostrarDropdown: false,
+                            dropdownStyle: {},
+                            cantidad: Number(it.cantidad || 1),
+                            precio_unitario: Number(it.precio_unitario || 0),
+                            descuento: Number(it.descuento || 0),
+                            tarifa_iva_sel: (it.tiene_iva === false || Number(it.iva_porcentaje) === 0) ? '0' : '15',
+                            tiene_iva: !(it.tiene_iva === false || Number(it.iva_porcentaje) === 0),
+                            iva_porcentaje: (it.tiene_iva === false || Number(it.iva_porcentaje) === 0) ? 0.0 : 15.0
+                        }));
+                        if (formCompra.value.detalles.length === 0) agregarFilaProducto();
+
+                        const el = document.getElementById('form-compra-card');
+                        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    } catch (e) {
+                        console.error(e);
+                        Swal.fire({ icon: 'error', title: 'Error', text: 'No se pudo cargar la factura para edición.' });
+                    }
+                };
+
+                const cancelarEdicionCompra = () => {
+                    editandoCompraId.value = null;
+                    editandoCompraDoc.value = '';
+                    formCompra.value.numero_documento = '';
+                    formCompra.value.numero_autorizacion = '';
+                    formCompra.value.observaciones = '';
+                    formCompra.value.ajuste_manual_total = false;
+                    formCompra.value.total_manual = null;
+                    formCompra.value.detalles = [];
+                    agregarFilaProducto();
                 };
 
                 const abrirInformeRecepcion = async (compraId) => {
@@ -2982,6 +3095,7 @@
                     subtotal15Compra, subtotal0Compra, descuentoTotalCompra,
                     subtotalSinImpuestosCompra, iva15Compra, totalCalculadoCompra, totalFinalCompra,
                     comprasHistorial, comprasFiltradasPorSucursal, cargarComprasHistorial, registrarCompra,
+                    editandoCompraId, editandoCompraDoc, puedeEditarCompra, iniciarEdicionCompra, cancelarEdicionCompra,
                     showModalRecepcion, compraSeleccionada, cargandoDetalleCompra,
                     abrirInformeRecepcion, cerrarModalRecepcion, imprimirInforme
                 };
