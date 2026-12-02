@@ -875,14 +875,67 @@
                                         </thead>
                                         <tbody class="divide-y divide-gray-100">
                                             <tr v-for="(item, index) in formCompra.detalles" :key="index" class="hover:bg-blue-50/30 transition-colors">
-                                                <!-- Insumo -->
+                                                <!-- Insumo (Buscador interactivo tipo autocompletado) -->
                                                 <td class="p-2.5">
-                                                    <select v-model="item.insumo_id" @change="onProductoSelect(item)" required class="w-full rounded-lg border-gray-300 p-2 text-xs font-medium text-gray-800 focus:border-blue-500 focus:ring-1 focus:ring-blue-500">
-                                                        <option value="" disabled>Seleccione producto...</option>
-                                                        <option v-for="prod in productos" :value="prod.id">
-                                                            [{{ prod.codigo || 'S/C' }}] {{ prod.nombre }} ({{ prod.unidad_medida }})
-                                                        </option>
-                                                    </select>
+                                                    <div class="relative">
+                                                        <i class="fa-solid fa-magnifying-glass absolute left-2.5 top-2.5 text-gray-400 text-[11px] pointer-events-none"></i>
+                                                        <input
+                                                            type="text"
+                                                            v-model="item.busqueda"
+                                                            @focus="abrirBuscadorProducto(item, $event)"
+                                                            @input="filtrarBuscadorProducto(item, $event)"
+                                                            @blur="cerrarBuscadorProducto(item)"
+                                                            @keydown.enter.prevent="seleccionarPrimerResultado(item)"
+                                                            @keydown.escape="item.mostrarDropdown = false"
+                                                            placeholder="Buscar por código o nombre del insumo..."
+                                                            autocomplete="off"
+                                                            class="w-full rounded-lg border p-2 pl-7 pr-7 text-xs font-medium text-gray-800 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+                                                            :class="item.insumo_id ? 'border-emerald-400 bg-emerald-50/40' : 'border-gray-300 bg-white'"
+                                                        >
+                                                        <button
+                                                            v-if="item.busqueda || item.insumo_id"
+                                                            type="button"
+                                                            @mousedown.prevent="limpiarProductoCompra(item)"
+                                                            title="Limpiar selección"
+                                                            class="absolute right-2 top-2 text-gray-400 hover:text-red-500 text-xs px-1"
+                                                        >
+                                                            <i class="fa-solid fa-xmark"></i>
+                                                        </button>
+
+                                                        <!-- Dropdown flotante (fixed para nunca recortarse por overflow de la tabla) -->
+                                                        <div
+                                                            v-if="item.mostrarDropdown"
+                                                            :style="item.dropdownStyle"
+                                                            class="fixed z-[9999] bg-white border border-gray-200 rounded-xl shadow-2xl max-h-64 overflow-y-auto divide-y divide-gray-100"
+                                                        >
+                                                            <div
+                                                                v-for="prod in buscarProductosCompra(item.busqueda)"
+                                                                :key="prod.id"
+                                                                @mousedown.prevent="seleccionarProductoCompra(item, prod)"
+                                                                class="px-3 py-2 cursor-pointer hover:bg-blue-50 transition-colors flex items-center justify-between gap-2"
+                                                                :class="item.insumo_id === prod.id ? 'bg-blue-50/80' : ''"
+                                                            >
+                                                                <div class="min-w-0">
+                                                                    <div class="text-xs font-semibold text-gray-800 truncate">
+                                                                        <span class="font-mono text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded mr-1">{{ prod.codigo || 'S/C' }}</span>
+                                                                        {{ prod.nombre }}
+                                                                    </div>
+                                                                    <div class="text-[10px] text-gray-500 mt-0.5">
+                                                                        {{ prod.unidad_medida }} <span v-if="prod.categoria">· {{ prod.categoria }}</span>
+                                                                    </div>
+                                                                </div>
+                                                                <div class="text-right shrink-0">
+                                                                    <div class="text-[11px] font-bold text-gray-700">${{ Number(prod.precio || 0).toFixed(2) }}</div>
+                                                                    <div class="text-[9px] font-semibold" :class="(prod.tiene_iva === false || Number(prod.iva_porcentaje) === 0) ? 'text-gray-400' : 'text-emerald-600'">
+                                                                        {{ (prod.tiene_iva === false || Number(prod.iva_porcentaje) === 0) ? '0% IVA' : '15% IVA' }}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                            <div v-if="buscarProductosCompra(item.busqueda).length === 0" class="px-3 py-4 text-center text-xs text-gray-400">
+                                                                No se encontraron productos para "{{ item.busqueda }}"
+                                                            </div>
+                                                        </div>
+                                                    </div>
                                                 </td>
 
                                                 <!-- Cantidad -->
@@ -2034,6 +2087,9 @@
                 const agregarFilaProducto = () => {
                     formCompra.value.detalles.push({
                         insumo_id: '',
+                        busqueda: '',
+                        mostrarDropdown: false,
+                        dropdownStyle: {},
                         cantidad: 1,
                         precio_unitario: 0,
                         descuento: 0,
@@ -2045,6 +2101,84 @@
 
                 const eliminarFilaProducto = (index) => {
                     formCompra.value.detalles.splice(index, 1);
+                };
+
+                const normalizarTexto = (txt) => {
+                    return String(txt || '')
+                        .toLowerCase()
+                        .normalize('NFD')
+                        .replace(/[\u0300-\u036f]/g, '');
+                };
+
+                const buscarProductosCompra = (texto) => {
+                    const q = normalizarTexto(texto).trim();
+                    if (!q) return productos.value.slice(0, 40);
+                    const terminos = q.split(/\s+/).filter(Boolean);
+                    return productos.value.filter(prod => {
+                        const haystack = normalizarTexto(
+                            `${prod.codigo || ''} ${prod.nombre || ''} ${prod.categoria || ''} ${prod.unidad_medida || ''}`
+                        );
+                        return terminos.every(t => haystack.includes(t));
+                    }).slice(0, 40);
+                };
+
+                const actualizarPosicionDropdown = (item, event) => {
+                    if (!event || !event.target) return;
+                    const rect = event.target.getBoundingClientRect();
+                    const spaceBelow = window.innerHeight - rect.bottom;
+                    const maxW = Math.max(rect.width, 360);
+                    const leftPos = Math.min(rect.left, window.innerWidth - maxW - 12);
+                    const style = {
+                        left: `${Math.max(8, leftPos)}px`,
+                        width: `${Math.min(maxW, window.innerWidth - 16)}px`
+                    };
+                    if (spaceBelow < 240 && rect.top > 240) {
+                        style.bottom = `${window.innerHeight - rect.top + 4}px`;
+                    } else {
+                        style.top = `${rect.bottom + 4}px`;
+                    }
+                    item.dropdownStyle = style;
+                };
+
+                const abrirBuscadorProducto = (item, event) => {
+                    formCompra.value.detalles.forEach(d => { if (d !== item) d.mostrarDropdown = false; });
+                    actualizarPosicionDropdown(item, event);
+                    item.mostrarDropdown = true;
+                };
+
+                const filtrarBuscadorProducto = (item, event) => {
+                    // Si el usuario escribe, deselecciona el insumo anterior hasta que elija de la lista
+                    item.insumo_id = '';
+                    actualizarPosicionDropdown(item, event);
+                    item.mostrarDropdown = true;
+                };
+
+                const seleccionarProductoCompra = (item, prod) => {
+                    item.insumo_id = prod.id;
+                    item.busqueda = `[${prod.codigo || 'S/C'}] ${prod.nombre} (${prod.unidad_medida})`;
+                    item.mostrarDropdown = false;
+                    item.precio_unitario = 0; // Permitir cargar precio base del nuevo producto
+                    onProductoSelect(item);
+                };
+
+                const seleccionarPrimerResultado = (item) => {
+                    const resultados = buscarProductosCompra(item.busqueda);
+                    if (resultados.length > 0) {
+                        seleccionarProductoCompra(item, resultados[0]);
+                    }
+                };
+
+                const limpiarProductoCompra = (item) => {
+                    item.insumo_id = '';
+                    item.busqueda = '';
+                    item.precio_unitario = 0;
+                    item.mostrarDropdown = false;
+                };
+
+                const cerrarBuscadorProducto = (item) => {
+                    setTimeout(() => {
+                        item.mostrarDropdown = false;
+                    }, 150);
                 };
 
                 const onProductoSelect = (item) => {
@@ -2839,6 +2973,8 @@
                     showBodegaModal, formBodega, modoEdicionBodega, guardandoBodega, abrirModalNuevaBodega, editarBodega, eliminarBodega, guardarBodega,
                     selectedTratamientoId, formReceta, cargarRecetasTratamiento, agregarInsumoReceta, eliminarInsumoReceta, guardarRecetas,
                     formCompra, agregarFilaProducto, eliminarFilaProducto, onProductoSelect, onTarifaIvaChange,
+                    buscarProductosCompra, abrirBuscadorProducto, filtrarBuscadorProducto,
+                    seleccionarProductoCompra, seleccionarPrimerResultado, limpiarProductoCompra, cerrarBuscadorProducto,
                     getItemSubtotal, getItemIva, getItemTotal,
                     subtotal15Compra, subtotal0Compra, descuentoTotalCompra,
                     subtotalSinImpuestosCompra, iva15Compra, totalCalculadoCompra, totalFinalCompra,
