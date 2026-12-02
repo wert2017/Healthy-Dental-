@@ -773,16 +773,16 @@
                                     <i class="fa-solid fa-circle-info text-blue-600 mr-2"></i> Datos del Comprobante y Proveedor
                                 </h3>
                                 
-                                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
                                     <!-- Proveedor -->
-                                    <div class="md:col-span-2">
-                                        <div class="flex justify-between items-center mb-1">
-                                            <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider">Proveedor / Razón Social *</label>
-                                            <button type="button" @click="abrirModalNuevoProveedor" class="text-xs text-blue-600 hover:underline font-semibold flex items-center">
-                                                <i class="fa-solid fa-plus mr-1 text-[10px]"></i> + Nuevo Proveedor
+                                    <div class="md:col-span-2 flex flex-col">
+                                        <div class="flex justify-between items-center gap-2 mb-1 min-h-[20px]">
+                                            <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider truncate">Proveedor / Razón Social *</label>
+                                            <button type="button" @click="abrirModalNuevoProveedor" class="text-xs text-blue-600 hover:underline font-semibold inline-flex items-center whitespace-nowrap shrink-0">
+                                                <i class="fa-solid fa-plus mr-1 text-[10px]"></i> Nuevo Proveedor
                                             </button>
                                         </div>
-                                        <select v-model="formCompra.proveedor_id" required class="w-full rounded-lg border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 p-2.5 border font-semibold text-gray-800">
+                                        <select v-model="formCompra.proveedor_id" required class="w-full h-[42px] rounded-lg border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 px-3 border font-semibold text-gray-800 bg-white">
                                             <option value="" disabled>Seleccione proveedor...</option>
                                             <option v-for="p in proveedores" :value="p.id">
                                                 {{ p.nombre }} — RUC: {{ p.ruc || 'S/N' }}
@@ -791,14 +791,14 @@
                                     </div>
 
                                     <!-- Bodega Destino -->
-                                    <div>
-                                        <div class="flex justify-between items-center mb-1">
-                                            <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider">Bodega Destino ({{ sucursalNombre }}) *</label>
-                                            <button type="button" @click="abrirModalNuevaBodega" class="text-xs text-blue-600 hover:underline font-semibold flex items-center">
-                                                <i class="fa-solid fa-plus mr-1 text-[10px]"></i> + Nueva Bodega
+                                    <div class="flex flex-col">
+                                        <div class="flex justify-between items-center gap-2 mb-1 min-h-[20px]">
+                                            <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider truncate" :title="'Bodega Destino (' + sucursalNombre + ')'">Bodega Destino *</label>
+                                            <button type="button" @click="abrirModalNuevaBodega" class="text-xs text-blue-600 hover:underline font-semibold inline-flex items-center whitespace-nowrap shrink-0">
+                                                <i class="fa-solid fa-plus mr-1 text-[10px]"></i> Nueva Bodega
                                             </button>
                                         </div>
-                                        <select v-model="formCompra.bodega_id" required class="w-full rounded-lg border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 p-2.5 border font-semibold text-gray-800">
+                                        <select v-model="formCompra.bodega_id" required class="w-full h-[42px] rounded-lg border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 px-3 border font-semibold text-gray-800 bg-white">
                                             <option value="" disabled>Seleccione Bodega de {{ sucursalNombre }}...</option>
                                             <option v-for="b in bodegasFiltradasPorSucursal" :key="b.id" :value="b.id">{{ b.nombre }} ({{ b.tipo }})</option>
                                         </select>
