@@ -154,6 +154,11 @@
                         :class="isActive('/static/ortodoncia.html') ? 'bg-blue-50 text-blue-700' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'">
                         Ortodoncia
                     </a>
+                    <a v-if="!isDoctor" href="/static/inventario.html"
+                        class="px-3 py-1.5 rounded-md transition-colors text-sm font-medium"
+                        :class="isActive('/static/inventario.html') ? 'bg-blue-50 text-blue-700' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'">
+                        Compras / Facturas
+                    </a>
                     <a v-if="role !== 'recepcion'" href="/recepcion/historial"
                         class="px-3 py-1.5 rounded-md transition-colors text-sm font-medium"
                         :class="isActive('/recepcion/historial') ? 'bg-blue-50 text-blue-700' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'">

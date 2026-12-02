@@ -86,7 +86,7 @@
                             <div class="flex items-center gap-2 bg-blue-50 border border-blue-200 text-blue-900 px-3 py-1.5 rounded-lg text-xs font-semibold shadow-sm">
                                 <i class="fa-solid fa-clinic-medical text-blue-600"></i>
                                 <span class="text-blue-700 font-bold">Sucursal:</span>
-                                <select v-if="sucursales.length > 1" v-model="sucursalId" @change="onSucursalChange" class="bg-transparent font-bold text-blue-950 border-none outline-none cursor-pointer pr-1">
+                                <select v-if="usuario && usuario.role === 'admin' && sucursales.length > 1" v-model="sucursalId" @change="onSucursalChange" class="bg-transparent font-bold text-blue-950 border-none outline-none cursor-pointer pr-1">
                                     <option v-for="s in sucursales" :key="s.id" :value="s.id">{{ s.nombre }}</option>
                                 </select>
                                 <span v-else class="font-bold text-blue-950">{{ sucursalNombre }}</span>
@@ -98,7 +98,7 @@
                         <button onclick="volverAlPanel()" class="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors shadow-sm font-semibold flex items-center text-sm" title="Volver a la pantalla anterior">
                             <i class="fa-solid fa-arrow-left mr-2"></i> Volver al Panel
                         </button>
-                        <a href="/admin" class="hidden sm:inline-flex px-3.5 py-2 bg-slate-50 text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors shadow-sm font-semibold items-center text-xs" title="Ir al Panel de Administración">
+                        <a v-if="usuario && usuario.role === 'admin'" href="/admin" class="hidden sm:inline-flex px-3.5 py-2 bg-slate-50 text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors shadow-sm font-semibold items-center text-xs" title="Ir al Panel de Administración">
                             <i class="fa-solid fa-sliders mr-1.5 text-blue-600"></i> Admin
                         </a>
                         <a href="/recepcion" class="hidden sm:inline-flex px-3.5 py-2 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors shadow-sm font-semibold items-center text-xs" title="Ir a Recepción">
@@ -1753,7 +1753,7 @@
             } else if (window.history.length > 1) {
                 window.history.back();
             } else {
-                window.location.href = '/admin';
+                window.location.href = localStorage.getItem('role') === 'admin' ? '/admin' : '/recepcion';
             }
         }
 
@@ -2288,11 +2288,14 @@
                         axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
                         
                         const res = await axios.get('/api/users/me');
-                        if (res.data.role !== 'admin') {
+                        if (res.data.role !== 'admin' && res.data.role !== 'recepcion') {
                             window.location.href = '/static/doctor_dashboard.html';
                             return;
                         }
                         usuario.value = res.data;
+                        if (res.data.role === 'recepcion' && res.data.sucursal_id) {
+                            sucursalId.value = Number(res.data.sucursal_id);
+                        }
                         formCompra.value.usuario_id = usuario.value.id;
                         
                         // Cargar catálogos e historial sincronizados
@@ -2952,7 +2955,7 @@
                 });
 
                 return {
-                    currentTab, errorMsg, guardando,
+                    currentTab, errorMsg, guardando, usuario,
                     categoriasCatalogo, unidadesComunes,
                     proveedores, productos, sucursales, bodegas, tratamientos,
                     sucursalId, sucursalNombre, onSucursalChange, bodegasFiltradasPorSucursal,

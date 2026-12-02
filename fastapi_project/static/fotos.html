@@ -133,6 +133,7 @@
                 <a v-if="role === 'admin'" href="/static/ingresos.html"><i class="fa-solid fa-hand-holding-dollar mr-1"></i> Ingresos</a>
                 <a v-if="role !== 'doctor'" href="/static/doctores.html"><i class="fa-solid fa-user-doctor mr-1"></i> Doctores</a>
                 <a v-if="role !== 'doctor'" href="/static/ortodoncia.html"><i class="fa-solid fa-tooth mr-1"></i> Ortodoncia</a>
+                <a v-if="role !== 'doctor'" href="/static/inventario.html"><i class="fa-solid fa-file-invoice-dollar mr-1"></i> Compras / Facturas</a>
                 <a v-if="role !== 'recepcion' && role !== 'doctor'" href="/recepcion/historial"><i class="fa-solid fa-clock-rotate-left mr-1"></i> Historial</a>
 
                 <a href="/static/fotos.html" class="active"><i class="fa-solid fa-camera mr-1"></i> Fotos Clínicas</a>
