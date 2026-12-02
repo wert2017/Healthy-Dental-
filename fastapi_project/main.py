@@ -976,8 +976,8 @@ class SocioParticipacionAdmin(ModelView, model=SocioParticipacion):
         return request.cookies.get("user_role") == "admin"
 
 class MovimientosLink(BaseView):
-    name = "Movimientos de Inventario"
-    icon = "fa-solid fa-truck-ramp-box"
+    name = "Registro de Compra / Factura de Proveedor"
+    icon = "fa-solid fa-file-invoice-dollar"
     
     @expose("/movimientos", methods=["GET"])
     def movements_page(self, request):
