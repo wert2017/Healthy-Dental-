@@ -65,6 +65,10 @@ class Paciente(SQLModel, table=True):
     
     sucursal_id: Optional[int] = Field(default=None, foreign_key="sucursal.id")
     sucursal: Optional["Sucursal"] = Relationship()
+
+    # Doctor de cabecera / asignado
+    doctor_id: Optional[int] = Field(default=None, foreign_key="doctor.id")
+    doctor: Optional["Doctor"] = Relationship()
     
     # Billetera Virtual
     saldo_favor: Decimal = Field(default=0, max_digits=10, decimal_places=2)

@@ -196,6 +196,26 @@ def on_startup():
             session.commit()
     except Exception:
         pass
+
+    # Migracion unica de doctor_id en paciente: asignar automaticamente el ultimo doctor que atendio al paciente
+    try:
+        with Session(engine) as session:
+            session.execute(text("ALTER TABLE paciente ADD COLUMN doctor_id INTEGER REFERENCES doctor(id);"))
+            session.execute(text("""
+                UPDATE paciente p
+                SET doctor_id = sub.doctor_id
+                FROM (
+                    SELECT DISTINCT ON (a.paciente_id) a.paciente_id, ad.doctor_id
+                    FROM atencion a
+                    JOIN atenciondetalle ad ON a.id = ad.atencion_id
+                    WHERE ad.doctor_id IS NOT NULL
+                    ORDER BY a.paciente_id, a.fecha DESC, ad.id DESC
+                ) sub
+                WHERE p.id = sub.paciente_id AND p.doctor_id IS NULL;
+            """))
+            session.commit()
+    except Exception:
+        pass
             
     # Create Default Admin User (If it doesn't exist)
     with Session(engine) as session:
@@ -556,9 +576,10 @@ class PacienteAdmin(ModelView, model=Paciente):
     icon = "fa-solid fa-user"
     
     # List View configuration
-    column_list = [Paciente.historia_clinica, Paciente.numero_identificacion, Paciente.nombres, Paciente.apellidos, Paciente.telefono, Paciente.saldo_favor, Paciente.ortodoncia_activa]
+    column_list = [Paciente.historia_clinica, Paciente.numero_identificacion, Paciente.nombres, Paciente.apellidos, Paciente.telefono, Paciente.doctor, Paciente.saldo_favor, Paciente.ortodoncia_activa]
     column_searchable_list = [Paciente.nombres, Paciente.apellidos, Paciente.numero_identificacion]
     column_labels = {
+        Paciente.doctor: "Doctor Asignado",
         Paciente.ortodoncia_activa: "Ortodoncia Activa",
         Paciente.ortodoncia_observacion: "Observación Ortodoncia"
     }
@@ -575,6 +596,7 @@ class PacienteAdmin(ModelView, model=Paciente):
         Paciente.razon_social,
         Paciente.telefono,
         Paciente.email,
+        Paciente.doctor,
         Paciente.saldo_favor,
         Paciente.ortodoncia_activa,
         Paciente.ortodoncia_observacion
@@ -1441,6 +1463,7 @@ def search_pacientes(
             status = "FAVOR"
             
         suc_nombre = p.sucursal.nombre if p.sucursal else ""
+        doc_nombre = f"Dr. {p.doctor.nombres} {p.doctor.apellidos}".strip() if p.doctor else ""
         results_data.append({
             "id": p.id,
             "nombres": p.nombres,
@@ -1454,6 +1477,8 @@ def search_pacientes(
             "ciudad": p.ciudad,
             "sucursal_id": p.sucursal_id,
             "sucursal_nombre": suc_nombre,
+            "doctor_id": p.doctor_id,
+            "doctor_nombre": doc_nombre,
             "fecha_creacion": p.fecha_creacion,
             "total_pagado": total_pagado,
             "balance": balance,
@@ -1477,6 +1502,7 @@ class PacienteUpdateSchema(BaseModel):
     sexo: Optional[str] = None
     edad: Optional[int] = None
     ciudad: Optional[str] = None
+    doctor_id: Optional[int] = None
     ortodoncia_activa: Optional[bool] = None
     ortodoncia_observacion: Optional[str] = None
 
@@ -1485,6 +1511,7 @@ def get_paciente_detail(paciente_id: int, session: Session = Depends(get_session
     paciente = session.get(Paciente, paciente_id)
     if not paciente:
         raise HTTPException(status_code=404, detail="Paciente no encontrado")
+    doc_nombre = f"Dr. {paciente.doctor.nombres} {paciente.doctor.apellidos}".strip() if paciente.doctor else ""
     return {
         "id": paciente.id,
         "nombres": paciente.nombres,
@@ -1497,6 +1524,8 @@ def get_paciente_detail(paciente_id: int, session: Session = Depends(get_session
         "sexo": paciente.sexo or "",
         "edad": paciente.edad,
         "ciudad": paciente.ciudad or "",
+        "doctor_id": paciente.doctor_id,
+        "doctor_nombre": doc_nombre,
         "saldo_favor": paciente.saldo_favor,
         "ortodoncia_activa": bool(paciente.ortodoncia_activa),
         "ortodoncia_observacion": paciente.ortodoncia_observacion or ""
@@ -1593,6 +1622,8 @@ def update_paciente_detail(paciente_id: int, data: PacienteUpdateSchema, session
     paciente.sexo = data.sexo or None
     paciente.edad = data.edad
     paciente.ciudad = (data.ciudad or "").strip() or None
+    if data.doctor_id is not None:
+        paciente.doctor_id = data.doctor_id or None
     if data.ortodoncia_activa is not None:
         paciente.ortodoncia_activa = bool(data.ortodoncia_activa)
     if data.ortodoncia_observacion is not None:
@@ -1601,6 +1632,7 @@ def update_paciente_detail(paciente_id: int, data: PacienteUpdateSchema, session
     session.add(paciente)
     session.commit()
     session.refresh(paciente)
+    doc_nombre = f"Dr. {paciente.doctor.nombres} {paciente.doctor.apellidos}".strip() if paciente.doctor else ""
 
     return {
         "id": paciente.id,
@@ -1614,6 +1646,8 @@ def update_paciente_detail(paciente_id: int, data: PacienteUpdateSchema, session
         "sexo": paciente.sexo or "",
         "edad": paciente.edad,
         "ciudad": paciente.ciudad or "",
+        "doctor_id": paciente.doctor_id,
+        "doctor_nombre": doc_nombre,
         "saldo_favor": paciente.saldo_favor,
         "ortodoncia_activa": bool(paciente.ortodoncia_activa),
         "ortodoncia_observacion": paciente.ortodoncia_observacion or ""
