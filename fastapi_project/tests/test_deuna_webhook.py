@@ -210,3 +210,32 @@ def test_panel_requiere_admin_y_concilia(client, engine):
     r = client.post(f"/api/deuna/pagos/{item['id']}/conciliar", json={"tipo": "PAGO", "id": item["sugerencia"]["id"]}, headers=h)
     assert r.status_code == 200 and r.json()["estado"] == "conciliado"
     assert r.json()["vinculo"]["paciente"] == "Juan Perez"
+
+
+def test_borrar_solo_borra_la_notificacion(client, engine):
+    with Session(engine) as s:
+        s.add(User(id=1, username="admin", hashed_password="x", role="admin"))
+        pac = Paciente(nombres="Ana", apellidos="Ruiz", sucursal_id=1, numero_identificacion="2", historia_clinica="HC-2")
+        s.add(pac); s.commit(); s.refresh(pac)
+        at = Atencion(paciente_id=pac.id, sucursal_id=1, fecha=datetime(2026, 12, 4, 10))
+        s.add(at); s.commit(); s.refresh(at)
+        s.add(Pago(atencion_id=at.id, forma_pago="TR", monto=Decimal("20.00"), fecha=datetime(2026, 12, 4, 10, 5)))
+        s.commit()
+    _post(client, {"texto": TEXTO_OK})
+    tok = jwt.encode({"sub": "admin", "exp": datetime.utcnow() + timedelta(hours=1)},
+                     "super_secret_key_change_this_in_production", algorithm="HS256")
+    h = {"Authorization": f"Bearer {tok}"}
+    [p] = _todos(engine)
+
+    # conciliada: no se puede borrar sin quitar la conciliación
+    with Session(engine) as s:
+        pago_id = s.exec(select(Pago.id)).first()
+    client.post(f"/api/deuna/pagos/{p.id}/conciliar", json={"tipo": "PAGO", "id": pago_id}, headers=h)
+    assert client.delete(f"/api/deuna/pagos/{p.id}", headers=h).status_code == 400
+    client.post(f"/api/deuna/pagos/{p.id}/desconciliar", headers=h)
+
+    assert client.delete(f"/api/deuna/pagos/{p.id}").status_code == 401
+    assert client.delete(f"/api/deuna/pagos/{p.id}", headers=h).status_code == 200
+    assert _todos(engine) == []
+    with Session(engine) as s:  # el pago del paciente sigue intacto
+        assert s.exec(select(Pago)).one().monto == Decimal("20.00")

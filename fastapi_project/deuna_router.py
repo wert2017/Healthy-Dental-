@@ -602,3 +602,18 @@ def cambiar_estado_pago_deuna(deuna_id: int, data: EstadoSchema,
     session.commit()
     session.refresh(p)
     return _serializar(p, session)
+
+
+@router.delete("/api/deuna/pagos/{deuna_id}")
+def borrar_pago_deuna(deuna_id: int, session: Session = Depends(get_session),
+                      user: User = Depends(_admin)):
+    """Borra solo la notificación recibida. No toca pagos, abonos, gastos ni saldos."""
+    p = session.get(PagoDeuna, deuna_id)
+    if not p:
+        raise HTTPException(status_code=404, detail="No encontrado")
+    if p.estado == "conciliado":
+        raise HTTPException(status_code=400, detail="Está conciliada: primero quite la conciliación")
+    logger.info("Deuna id=%s borrada por usuario %s (monto=%s)", p.id, user.username, p.monto)
+    session.delete(p)
+    session.commit()
+    return {"ok": True}

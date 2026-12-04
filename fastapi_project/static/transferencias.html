@@ -182,11 +182,13 @@
                                 </template>
                                 <template v-else-if="t.estado === 'duplicado'">
                                     <button @click="cambiarEstado(t, 'nuevo')" class="text-xs font-semibold px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 border border-slate-200"><i class="fa-solid fa-rotate-left mr-1"></i>Restaurar</button>
+                                    <button @click="borrar(t)" class="text-xs px-2 py-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50" title="Borrar notificación"><i class="fa-solid fa-trash-can"></i></button>
                                 </template>
                                 <template v-else>
                                     <button v-if="t.sugerencia" @click="conciliarCon(t, t.sugerencia)" class="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 mr-1"><i class="fa-solid fa-check mr-1"></i>Confirmar</button>
                                     <button @click="abrirModal(t)" class="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 mr-1"><i class="fa-solid fa-magnifying-glass mr-1"></i>Buscar pago</button>
                                     <button @click="cambiarEstado(t, 'duplicado')" class="text-xs px-2 py-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50" title="Marcar como duplicada"><i class="fa-regular fa-clone"></i></button>
+                                    <button @click="borrar(t)" class="text-xs px-2 py-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50" title="Borrar notificación"><i class="fa-solid fa-trash-can"></i></button>
                                 </template>
                             </td>
                         </tr>
@@ -194,6 +196,11 @@
                 </table>
             </div>
         </section>
+        <p class="text-xs text-slate-500 px-1">
+            <i class="fa-solid fa-circle-info mr-1"></i>
+            Esta página solo muestra los avisos de Deuna que llegan al celular de cada clínica. No suma ni resta en caja, banco, utilidades ni reportes:
+            conciliar solo marca qué pago del paciente corresponde a cada transferencia, y borrar solo elimina el aviso.
+        </p>
         </template>
     </main>
 
@@ -379,6 +386,17 @@ createApp({
             try { await axios.post(`/api/deuna/pagos/${t.id}/estado`, { estado }); await cargar(); } catch (e) { manejarError(e); }
         };
 
+        const borrar = async t => {
+            const r = await Swal.fire({
+                title: '¿Borrar esta notificación?',
+                html: `<b>${t.pagador_nombre || 'Sin nombre'}</b> · ${t.monto != null ? money(t.monto) : 'sin monto'} · ${fechaHora(t.recibido_en)}<br><br>` +
+                      '<span style="font-size:13px;color:#475569">Solo se borra el aviso recibido del banco. No afecta pagos, abonos, gastos ni saldos del sistema.</span>',
+                icon: 'warning', showCancelButton: true, confirmButtonText: 'Borrar', cancelButtonText: 'Cancelar', confirmButtonColor: '#dc2626',
+            });
+            if (!r.isConfirmed) return;
+            try { await axios.delete(`/api/deuna/pagos/${t.id}`); await cargar(); } catch (e) { manejarError(e); }
+        };
+
         const logout = () => {
             localStorage.removeItem('token');
             localStorage.removeItem('user_role');
@@ -398,7 +416,7 @@ createApp({
             sucursales, sucursalId, desde, hasta, filtroEstado, items, itemsFiltrados, resumen, heartbeat,
             webhookConfigurado, cargando, accesoDenegado, modal, totalRecibido, cantidadRecibida,
             money, fecha, fechaHora, textoMinutos, etiqueta, badge,
-            cargar, cambiarSucursal, rango, abrirModal, buscarCandidatos, conciliarCon, desconciliar, cambiarEstado, logout,
+            cargar, cambiarSucursal, rango, abrirModal, buscarCandidatos, conciliarCon, desconciliar, cambiarEstado, borrar, logout,
         };
     }
 }).mount('#app');
