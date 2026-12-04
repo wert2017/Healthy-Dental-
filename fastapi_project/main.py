@@ -5690,12 +5690,39 @@ def get_gastos_balances(
     saldo_abonos_val = session.exec(saldo_abonos_query).first()
     saldo_abonos_disponible = float(saldo_abonos_val or 0.0)
 
+    # Saldo de abonos de pacientes vigente a la fecha de corte (end_date).
+    # Se reconstruye hacia atrás desde el saldo actual de billeteras:
+    # saldo_al_corte = saldo_actual - abonos/recargas posteriores al corte + consumos (AB) posteriores al corte
+    saldo_abonos_al_corte = saldo_abonos_disponible
+    if end_dt:
+        total_billeteras = session.exec(
+            select(func.sum(Paciente.saldo_favor)).where(Paciente.sucursal_id == user.sucursal_id)
+        ).first()
+        ha_posteriores = session.exec(
+            select(func.sum(HistorialAbono.monto))
+            .join(Paciente, HistorialAbono.paciente_id == Paciente.id)
+            .where(Paciente.sucursal_id == user.sucursal_id)
+            .where(HistorialAbono.fecha >= end_dt)
+        ).first()
+        ab_posteriores = session.exec(
+            select(func.sum(Pago.monto))
+            .join(Atencion)
+            .where(Atencion.sucursal_id == user.sucursal_id)
+            .where(Pago.forma_pago == "AB")
+            .where(Pago.fecha >= end_dt)
+        ).first()
+        saldo_abonos_al_corte = max(
+            0.0,
+            float(total_billeteras or 0) - float(ha_posteriores or 0) + float(ab_posteriores or 0)
+        )
+
     return {
         "efectivo": balance_efectivo,
         "transferencia": balance_transferencia,
         "tarjeta": balance_tarjeta,
         "abono_aplicado": ingresos["ABONO_APLICADO"],
         "saldo_abonos_disponible": saldo_abonos_disponible,
+        "saldo_abonos_al_corte": round(saldo_abonos_al_corte, 2),
         "desglose_ingresos": ingresos,
         "desglose_egresos": egresos,
         "desglose_recargas": recargas
