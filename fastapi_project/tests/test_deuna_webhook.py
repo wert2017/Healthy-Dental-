@@ -1,0 +1,212 @@
+"""
+Pruebas del webhook de Deuna.  Ejecutar desde fastapi_project/:
+    python -m pytest tests -q
+Usa una base SQLite en memoria; no toca la base de producción.
+"""
+import os
+import sys
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from jose import jwt
+from sqlalchemy.pool import StaticPool
+from sqlmodel import Session, SQLModel, create_engine, select
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import deuna_router  # noqa: E402
+from database import get_session  # noqa: E402
+from models import (PagoDeuna, DeunaHeartbeat, Sucursal, Paciente, Atencion, Pago,  # noqa: E402
+                    User)
+
+SECRETO_MAGDALENA = "clave-magdalena-test"
+SECRETO_CONDADO = "clave-condado-test"
+TEXTO_OK = "Juan Perez Lopez te pagó $20 desde la cta. ******5501 el 04 dic 2026"
+
+
+@pytest.fixture()
+def engine(monkeypatch):
+    monkeypatch.setenv("DEUNA_WEBHOOK_SECRET_1", SECRETO_MAGDALENA)
+    monkeypatch.setenv("DEUNA_WEBHOOK_SECRET_9", SECRETO_CONDADO)
+    eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(eng)
+    with Session(eng) as s:
+        s.add(Sucursal(id=1, nombre="LA MAGDALENA"))
+        s.add(Sucursal(id=9, nombre="EL CONDADO"))
+        s.commit()
+    deuna_router.reset_rate_limit()
+    return eng
+
+
+@pytest.fixture()
+def client(engine):
+    app = FastAPI()
+    app.include_router(deuna_router.router)
+
+    def _session():
+        with Session(engine) as s:
+            yield s
+
+    app.dependency_overrides[get_session] = _session
+    return TestClient(app)
+
+
+def _post(client, body, secreto=SECRETO_MAGDALENA, raw=None):
+    headers = {"X-Webhook-Secret": secreto, "User-Agent": "macrodroid/test"}
+    if raw is not None:
+        headers["Content-Type"] = "application/json"
+        return client.post("/api/webhooks/deuna", content=raw.encode("utf-8"), headers=headers)
+    return client.post("/api/webhooks/deuna", json=body, headers=headers)
+
+
+def _todos(engine):
+    with Session(engine) as s:
+        return s.exec(select(PagoDeuna)).all()
+
+
+# --- Requisitos pedidos -------------------------------------------------------
+
+def test_clave_incorrecta_401(client, engine):
+    r = _post(client, {"app": "Deuna", "titulo": "🤑 Recibiste $20", "texto": TEXTO_OK}, secreto="mala")
+    assert r.status_code == 401
+    r = client.post("/api/webhooks/deuna", json={"texto": TEXTO_OK})  # sin header
+    assert r.status_code == 401
+    assert _todos(engine) == []
+
+
+def test_pago_valido_se_guarda(client, engine):
+    r = _post(client, {"app": "Deuna", "titulo": "🤑 Recibiste $20", "texto": TEXTO_OK})
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+    [p] = _todos(engine)
+    assert p.monto == Decimal("20.00")
+    assert p.cuenta_ultimos4 == "5501"
+    assert p.fecha_pago == date(2026, 12, 4)
+    assert p.pagador_nombre == "Juan Perez Lopez"
+    assert p.estado == "nuevo"
+    assert p.sucursal_id == 1
+    assert p.titulo_raw == "🤑 Recibiste $20"  # emoji en UTF-8
+
+
+def test_mismo_texto_dos_veces_un_solo_registro(client, engine):
+    body = {"app": "Deuna", "titulo": "🤑 Recibiste $20", "texto": TEXTO_OK}
+    assert _post(client, body).status_code == 200
+    r2 = _post(client, body)
+    assert r2.status_code == 200
+    assert r2.json() == {"ok": True, "duplicado": True}
+    assert len(_todos(engine)) == 1
+
+
+def test_texto_no_coincide_sin_parsear(client, engine):
+    r = _post(client, {"app": "Deuna", "titulo": "🤑 Recibiste $15.75", "texto": "Mensaje raro de Deuna"})
+    assert r.status_code == 200
+    [p] = _todos(engine)
+    assert p.estado == "sin_parsear"
+    assert p.monto == Decimal("15.75")  # rescatado del título
+
+
+def test_monto_con_miles(client, engine):
+    texto = "Maria Gomez te pagó $1,250.00 desde la cta. ****1234 el 3 dic 2026"
+    assert _post(client, {"titulo": "Recibiste $1,250.00", "texto": texto}).status_code == 200
+    [p] = _todos(engine)
+    assert p.monto == Decimal("1250.00")
+    assert p.fecha_pago == date(2026, 12, 3)
+
+
+# --- Extras ----------------------------------------------------------------------
+
+def test_cada_clinica_recibe_sus_transferencias(client, engine):
+    _post(client, {"texto": TEXTO_OK}, secreto=SECRETO_MAGDALENA)
+    _post(client, {"texto": TEXTO_OK}, secreto=SECRETO_CONDADO)  # mismo texto, otra clínica: no es duplicado
+    assert sorted(p.sucursal_id for p in _todos(engine)) == [1, 9]
+
+
+def test_json_mal_formado_no_falla(client, engine):
+    raw = '{"app":"Deuna","título":"🤑 Recibiste $20","texto":"Ana "La Flaca" Ruiz te pagó $20 desde la cta. ***9876 el 04 dic 2026"}'
+    r = _post(client, None, raw=raw)
+    assert r.status_code == 200
+    [p] = _todos(engine)
+    assert p.body_raw == raw
+    assert p.monto == Decimal("20.00")
+    assert p.pagador_nombre == 'Ana "La Flaca" Ruiz'
+
+
+@pytest.mark.parametrize("entrada, esperado", [
+    ("1,00", "1.00"),
+    ("20", "20.00"),
+    ("20,50", "20.50"),
+    ("1.250,00", "1250.00"),
+    ("1,250.00", "1250.00"),
+    ("1.250", "1250.00"),
+    ("100", "100.00"),
+    ("20.50", "20.50"),
+])
+def test_parse_monto_coma_decimal(entrada, esperado):
+    assert deuna_router.parse_monto(entrada) == Decimal(esperado)
+
+
+def test_pago_real_coma_decimal(client, engine):
+    texto = "Josue Eduardo Morejon Intriago te pagó $1,00 desde la cta. ******4597 el 04 dic 2026"
+    r = _post(client, {"app": "Deuna", "titulo": "🤑 Recibiste $1,00", "texto": texto})
+    assert r.status_code == 200
+    [p] = _todos(engine)
+    assert p.monto == Decimal("1.00")
+    assert p.cuenta_ultimos4 == "4597"
+    assert p.fecha_pago == date(2026, 12, 4)
+    assert p.estado == "nuevo"
+
+
+def test_titulo_coma_decimal_cuando_texto_no_coincide(client, engine):
+    _post(client, {"titulo": "🤑 Recibiste $1,00", "texto": "formato desconocido"})
+    [p] = _todos(engine)
+    assert p.estado == "sin_parsear" and p.monto == Decimal("1.00")
+
+
+def test_parseo_unitario():
+    assert deuna_router.parse_fecha("15 SET 2026") == date(2026, 9, 15)
+    assert deuna_router.parse_fecha("1 ene 2027") == date(2027, 1, 1)
+    d = deuna_router.parse_notificacion(None, "PEDRO TE PAGO $5 desde la cta. **0001 el 1 feb 2026")
+    assert d["estado"] == "nuevo" and d["monto"] == Decimal("5.00")
+
+
+def test_heartbeat(client, engine):
+    r = client.post("/api/webhooks/deuna/heartbeat", json={"bateria": "85"},
+                    headers={"X-Webhook-Secret": SECRETO_CONDADO})
+    assert r.status_code == 200
+    with Session(engine) as s:
+        hb = s.get(DeunaHeartbeat, 9)
+        assert hb.bateria == "85"
+    assert client.post("/api/webhooks/deuna/heartbeat", json={}, headers={"X-Webhook-Secret": "x"}).status_code == 401
+
+
+def test_panel_requiere_admin_y_concilia(client, engine):
+    with Session(engine) as s:
+        s.add(User(id=1, username="admin", hashed_password="x", role="admin"))
+        s.add(User(id=2, username="rec", hashed_password="x", role="recepcion", sucursal_id=1))
+        pac = Paciente(nombres="Juan", apellidos="Perez", sucursal_id=1, numero_identificacion="1", historia_clinica="HC-1")
+        s.add(pac); s.commit(); s.refresh(pac)
+        at = Atencion(paciente_id=pac.id, sucursal_id=1, fecha=datetime(2026, 12, 4, 10))
+        s.add(at); s.commit(); s.refresh(at)
+        s.add(Pago(atencion_id=at.id, forma_pago="TR", monto=Decimal("20.00"), fecha=datetime(2026, 12, 4, 10, 5)))
+        s.commit()
+
+    _post(client, {"texto": TEXTO_OK})
+    secret = "super_secret_key_change_this_in_production"
+    tok_admin = jwt.encode({"sub": "admin", "exp": datetime.utcnow() + timedelta(hours=1)}, secret, algorithm="HS256")
+    tok_rec = jwt.encode({"sub": "rec", "exp": datetime.utcnow() + timedelta(hours=1)}, secret, algorithm="HS256")
+    params = {"sucursal_id": 1, "desde": "2020-01-01", "hasta": "2030-01-01"}
+
+    assert client.get("/api/deuna/pagos", params=params).status_code == 401
+    assert client.get("/api/deuna/pagos", params=params, headers={"Authorization": f"Bearer {tok_rec}"}).status_code == 403
+
+    h = {"Authorization": f"Bearer {tok_admin}"}
+    data = client.get("/api/deuna/pagos", params=params, headers=h).json()
+    [item] = data["items"]
+    assert item["sugerencia"]["tipo"] == "PAGO"
+
+    r = client.post(f"/api/deuna/pagos/{item['id']}/conciliar", json={"tipo": "PAGO", "id": item["sugerencia"]["id"]}, headers=h)
+    assert r.status_code == 200 and r.json()["estado"] == "conciliado"
+    assert r.json()["vinculo"]["paciente"] == "Juan Perez"
