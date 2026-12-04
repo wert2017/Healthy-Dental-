@@ -138,6 +138,11 @@
                         :class="isActive('/static/cierres_mes.html') ? 'bg-blue-50 text-blue-700' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'">
                         <i class="fa-solid fa-lock mr-1.5"></i> Cierres de Mes
                     </a>
+                    <a v-if="role === 'admin'" href="/transferencias"
+                        class="px-3 py-1.5 rounded-md transition-colors text-sm font-medium"
+                        :class="isActive('/transferencias') ? 'bg-blue-50 text-blue-700' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'">
+                        <i class="fa-solid fa-building-columns mr-1.5"></i> Transferencias
+                    </a>
                     <a v-if="role !== 'doctor'" href="/admin/paciente/list"
                         class="px-3 py-1.5 rounded-md transition-colors text-sm font-medium"
                         :class="isActive('/admin/paciente/list') ? 'bg-blue-50 text-blue-700' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'">

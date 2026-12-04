@@ -1,0 +1,598 @@
+"""
+Transferencias Deuna recibidas por cada clínica.
+
+MacroDroid (un celular Android por clínica) reenvía cada notificación de Deuna
+"... te pagó $X ..." a POST /api/webhooks/deuna. Cada clínica tiene su propia
+clave secreta, y la clave que llega identifica a qué clínica pertenece el pago:
+
+    DEUNA_WEBHOOK_SECRET_1  -> LA MAGDALENA (sucursal_id 1)
+    DEUNA_WEBHOOK_SECRET_9  -> EL CONDADO   (sucursal_id 9)
+
+El panel /static/transferencias.html (solo admin) lista las transferencias y
+permite conciliarlas con los pagos (forma_pago TR) o abonos por transferencia
+registrados en recepción.
+
+Prueba manual:
+    curl -X POST https://<dominio>/api/webhooks/deuna \
+      -H "Content-Type: application/json" \
+      -H "X-Webhook-Secret: <clave de la clínica>" \
+      -d '{"app":"Deuna","titulo":"🤑 Recibiste $20,00","texto":"Juan Perez Lopez te pagó $20,00 desde la cta. ******5501 el 04 dic 2026"}'
+    -> {"ok":true}   (repetido antes de 2 minutos -> {"ok":true,"duplicado":true})
+"""
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import threading
+import time
+from collections import defaultdict, deque
+from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from typing import Optional, List
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+from sqlmodel import Session, select
+from starlette.concurrency import run_in_threadpool
+
+from database import get_session
+from models import PagoDeuna, DeunaHeartbeat, Pago, Atencion, Paciente, HistorialAbono, User
+
+logger = logging.getLogger("deuna")
+
+router = APIRouter(tags=["deuna"])
+
+DEDUPE_VENTANA = timedelta(minutes=2)
+HEARTBEAT_ALERTA_MIN = 30
+RATE_LIMIT_POR_MINUTO = 60
+METODOS_TRANSFERENCIA = ("TR", "TRANSFERENCIA")
+ESTADOS = ("nuevo", "sin_parsear", "conciliado", "duplicado")
+
+# ---------------------------------------------------------------------------
+# Parseo
+# ---------------------------------------------------------------------------
+TEXTO_RE = re.compile(
+    r"^(.+?) te pag[óo] \$([\d.,]+) desde la cta\. \*+(\d{4}) el (\d{1,2} \w{3} \d{4})",
+    re.IGNORECASE,
+)
+TITULO_RE = re.compile(r"Recibiste \$([\d.,]+)", re.IGNORECASE)
+
+MESES = {
+    "ene": 1, "feb": 2, "mar": 3, "abr": 4, "may": 5, "jun": 6,
+    "jul": 7, "ago": 8, "sep": 9, "set": 9, "oct": 10, "nov": 11, "dic": 12,
+}
+
+
+_DECIMAL_FINAL_RE = re.compile(r"[.,](\d{2})$")
+
+
+def parse_monto(valor: Optional[str]) -> Optional[Decimal]:
+    """
+    Deuna usa coma decimal ("$1,00"), pero se aceptan ambos formatos:
+    si termina en separador + exactamente 2 dígitos, ese es el decimal y el resto
+    de separadores son de miles; si no, es un monto entero.
+      '1,00' -> 1.00   '20,50' -> 20.50   '1.250,00' -> 1250.00
+      '1,250.00' -> 1250.00   '1.250' -> 1250.00   '20' -> 20.00
+    """
+    if not valor:
+        return None
+    s = valor.strip()
+    try:
+        m = _DECIMAL_FINAL_RE.search(s)
+        if m:
+            entero = re.sub(r"[.,]", "", s[:m.start()]) or "0"
+            numero = f"{entero}.{m.group(1)}"
+        else:
+            numero = re.sub(r"[.,]", "", s)
+        if not numero.replace(".", "").isdigit():
+            return None
+        return Decimal(numero).quantize(Decimal("0.01"))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def parse_fecha(valor: Optional[str]) -> Optional[date]:
+    """'04 dic 2026' -> date(2026, 12, 4)"""
+    if not valor:
+        return None
+    try:
+        dia, mes, anio = valor.strip().split()
+        return date(int(anio), MESES[mes.lower()[:3]], int(dia))
+    except (ValueError, KeyError):
+        return None
+
+
+def parse_notificacion(titulo: Optional[str], texto: Optional[str]) -> dict:
+    """Devuelve los campos extraídos y el estado ('nuevo' o 'sin_parsear')."""
+    datos = {"pagador_nombre": None, "monto": None, "cuenta_ultimos4": None,
+             "fecha_pago": None, "estado": "sin_parsear"}
+    m = TEXTO_RE.match((texto or "").strip())
+    if m:
+        datos["pagador_nombre"] = m.group(1).strip()[:255]
+        datos["monto"] = parse_monto(m.group(2))
+        datos["cuenta_ultimos4"] = m.group(3)
+        datos["fecha_pago"] = parse_fecha(m.group(4))
+        if datos["monto"] is not None:
+            datos["estado"] = "nuevo"
+    if datos["monto"] is None and titulo:
+        mt = TITULO_RE.search(titulo)
+        if mt:
+            datos["monto"] = parse_monto(mt.group(1))
+    return datos
+
+
+def _campo_lenient(raw: str, nombres: List[str], hasta_fin: bool) -> Optional[str]:
+    """Extrae un campo de un JSON mal formado (p. ej. comillas sin escapar en el texto)."""
+    alternativas = "|".join(nombres)
+    if hasta_fin:
+        patron = rf'"(?:{alternativas})"\s*:\s*"(.*)"\s*\}}\s*$'
+    else:
+        patron = rf'"(?:{alternativas})"\s*:\s*"(.*?)"\s*,\s*"'
+    m = re.search(patron, raw, re.DOTALL)
+    return m.group(1) if m else None
+
+
+def extraer_body(raw: str) -> dict:
+    """Lee app/título/texto del cuerpo. Nunca lanza excepción."""
+    data = None
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        data = None
+    if isinstance(data, dict):
+        def _s(v):
+            return None if v is None else str(v)
+        return {
+            "app": _s(data.get("app")),
+            "titulo": _s(data.get("titulo", data.get("título"))),
+            "texto": _s(data.get("texto")),
+            "bateria": _s(data.get("bateria", data.get("batería"))),
+        }
+    # JSON inválido: intento rescatar los campos
+    return {
+        "app": None,
+        "titulo": _campo_lenient(raw, ["titulo", "título"], hasta_fin=False),
+        "texto": _campo_lenient(raw, ["texto"], hasta_fin=True),
+        "bateria": None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Seguridad del webhook
+# ---------------------------------------------------------------------------
+_SECRET_PREFIX = "DEUNA_WEBHOOK_SECRET_"
+
+
+def _secretos_por_sucursal() -> dict:
+    out = {}
+    for k, v in os.environ.items():
+        if k.startswith(_SECRET_PREFIX) and v:
+            try:
+                out[int(k[len(_SECRET_PREFIX):])] = v
+            except ValueError:
+                pass
+    return out
+
+
+def sucursal_por_secreto(recibido: Optional[str]) -> Optional[int]:
+    """Compara contra todas las claves en tiempo constante; devuelve la sucursal o None."""
+    recibido_b = (recibido or "").encode("utf-8")
+    encontrada = None
+    for suc_id, secreto in _secretos_por_sucursal().items():
+        if hmac.compare_digest(recibido_b, secreto.encode("utf-8")) and recibido_b:
+            encontrada = suc_id
+    return encontrada
+
+
+def _es_https(request: Request) -> bool:
+    if request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https":
+        return True
+    host = (request.url.hostname or "").lower()
+    return host in ("localhost", "127.0.0.1", "testserver")  # desarrollo local y tests
+
+
+_rate_lock = threading.Lock()
+_rate_hits = defaultdict(deque)
+
+
+def _rate_limit_ok(request: Request) -> bool:
+    ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() \
+        or (request.client.host if request.client else "?")
+    ahora = time.monotonic()
+    with _rate_lock:
+        q = _rate_hits[ip]
+        while q and ahora - q[0] > 60:
+            q.popleft()
+        if len(q) >= RATE_LIMIT_POR_MINUTO:
+            return False
+        q.append(ahora)
+        return True
+
+
+def reset_rate_limit():
+    with _rate_lock:
+        _rate_hits.clear()
+
+
+async def _validar_webhook(request: Request) -> int:
+    if not _es_https(request):
+        raise HTTPException(status_code=403, detail="Solo HTTPS")
+    if not _rate_limit_ok(request):
+        raise HTTPException(status_code=429, detail="Demasiadas peticiones")
+    sucursal_id = sucursal_por_secreto(request.headers.get("x-webhook-secret"))
+    if sucursal_id is None:
+        logger.warning("Webhook Deuna rechazado: clave inválida (ip=%s)",
+                       request.client.host if request.client else "?")
+        raise HTTPException(status_code=401, detail="No autorizado")
+    return sucursal_id
+
+
+# ---------------------------------------------------------------------------
+# Lógica de negocio post-guardado
+# ---------------------------------------------------------------------------
+def _ids_ya_conciliados(session: Session, excluir_deuna_id: Optional[int] = None):
+    q = select(PagoDeuna.pago_id, PagoDeuna.historial_abono_id).where(
+        (PagoDeuna.pago_id.is_not(None)) | (PagoDeuna.historial_abono_id.is_not(None)))
+    if excluir_deuna_id:
+        q = q.where(PagoDeuna.id != excluir_deuna_id)
+    pagos, abonos = set(), set()
+    for pid, haid in session.exec(q).all():
+        if pid:
+            pagos.add(pid)
+        if haid:
+            abonos.add(haid)
+    return pagos, abonos
+
+
+def buscar_candidatos(session: Session, sucursal_id: int, monto: Optional[Decimal],
+                      fecha_ref: date, dias: int = 1, solo_mismo_monto: bool = True,
+                      excluir_deuna_id: Optional[int] = None) -> List[dict]:
+    """Pagos TR y abonos por transferencia de la clínica, cercanos a la fecha, aún sin conciliar."""
+    desde = datetime.combine(fecha_ref - timedelta(days=dias), datetime.min.time())
+    hasta = datetime.combine(fecha_ref + timedelta(days=dias + 1), datetime.min.time())
+    pagos_usados, abonos_usados = _ids_ya_conciliados(session, excluir_deuna_id)
+
+    q_pagos = (select(Pago, Atencion, Paciente)
+               .join(Atencion, Pago.atencion_id == Atencion.id)
+               .join(Paciente, Atencion.paciente_id == Paciente.id)
+               .where(Atencion.sucursal_id == sucursal_id)
+               .where(Pago.forma_pago.in_(METODOS_TRANSFERENCIA))
+               .where(Pago.fecha >= desde).where(Pago.fecha < hasta))
+    q_abonos = (select(HistorialAbono, Paciente)
+                .join(Paciente, HistorialAbono.paciente_id == Paciente.id)
+                .where(Paciente.sucursal_id == sucursal_id)
+                .where(HistorialAbono.metodo_pago.in_(METODOS_TRANSFERENCIA))
+                .where(HistorialAbono.fecha >= desde).where(HistorialAbono.fecha < hasta))
+    if solo_mismo_monto and monto is not None:
+        q_pagos = q_pagos.where(Pago.monto == monto)
+        q_abonos = q_abonos.where(HistorialAbono.monto == monto)
+
+    def _nombre(p: Paciente):
+        return f"{p.nombres or ''} {p.apellidos or ''}".strip()
+
+    out = []
+    for pago, at, pac in session.exec(q_pagos).all():
+        if pago.id in pagos_usados:
+            continue
+        out.append({"tipo": "PAGO", "id": pago.id, "fecha": pago.fecha.isoformat(),
+                    "monto": float(pago.monto), "paciente": _nombre(pac),
+                    "detalle": f"Atención #{at.id}" + (f" · Ref {pago.referencia}" if pago.referencia else ""),
+                    "atencion_id": at.id})
+    for ha, pac in session.exec(q_abonos).all():
+        if ha.id in abonos_usados:
+            continue
+        out.append({"tipo": "ABONO", "id": ha.id, "fecha": ha.fecha.isoformat(),
+                    "monto": float(ha.monto), "paciente": _nombre(pac),
+                    "detalle": ha.concepto or "Abono", "atencion_id": ha.atencion_id})
+
+    ref_dt = datetime.combine(fecha_ref, datetime.min.time()) + timedelta(hours=12)
+    monto_f = float(monto) if monto is not None else None
+    out.sort(key=lambda c: (0 if monto_f is not None and abs(c["monto"] - monto_f) < 0.005 else 1,
+                            abs((datetime.fromisoformat(c["fecha"]) - ref_dt).total_seconds())))
+    return out
+
+
+def procesar_pago_deuna(session: Session, pago: PagoDeuna) -> None:
+    """
+    Se ejecuta después de guardar cada transferencia. Hoy solo deja una sugerencia de
+    conciliación (pago TR o abono del mismo monto, ±1 día) para mostrarla en el panel.
+    Nunca concilia automáticamente. Si falla, la transferencia ya quedó guardada.
+    """
+    if pago.monto is None or pago.sucursal_id is None:
+        return
+    fecha_ref = pago.fecha_pago or pago.recibido_en.date()
+    cands = buscar_candidatos(session, pago.sucursal_id, pago.monto, fecha_ref, dias=1,
+                              excluir_deuna_id=pago.id)
+    if cands:
+        pago.sugerido_tipo = cands[0]["tipo"]
+        pago.sugerido_id = cands[0]["id"]
+        session.add(pago)
+        session.commit()
+
+
+# ---------------------------------------------------------------------------
+# Webhooks (públicos, protegidos por clave)
+# ---------------------------------------------------------------------------
+def _guardar_notificacion(session: Session, sucursal_id: int, raw: str) -> dict:
+    campos = extraer_body(raw)
+    titulo, texto = campos["titulo"], campos["texto"]
+    base_hash = texto if texto is not None else raw
+    hash_dedupe = hashlib.sha256(base_hash.encode("utf-8")).hexdigest()
+    ahora = datetime.now()
+
+    existente = session.exec(
+        select(PagoDeuna.id)
+        .where(PagoDeuna.sucursal_id == sucursal_id)
+        .where(PagoDeuna.hash_dedupe == hash_dedupe)
+        .where(PagoDeuna.recibido_en >= ahora - DEDUPE_VENTANA)
+    ).first()
+    if existente:
+        logger.info("Deuna duplicado ignorado (sucursal=%s, id existente=%s)", sucursal_id, existente)
+        return {"ok": True, "duplicado": True}
+
+    try:
+        datos = parse_notificacion(titulo, texto)
+    except Exception:  # nunca fallar por parseo
+        logger.exception("Error parseando notificación Deuna")
+        datos = {"pagador_nombre": None, "monto": None, "cuenta_ultimos4": None,
+                 "fecha_pago": None, "estado": "sin_parsear"}
+
+    pago = PagoDeuna(
+        sucursal_id=sucursal_id, recibido_en=ahora, created_at=ahora,
+        titulo_raw=titulo, texto_raw=texto, body_raw=raw,
+        hash_dedupe=hash_dedupe, **datos,
+    )
+    session.add(pago)
+    session.commit()
+    session.refresh(pago)
+    logger.info("Deuna guardado id=%s sucursal=%s estado=%s", pago.id, sucursal_id, pago.estado)
+
+    try:
+        procesar_pago_deuna(session, pago)
+    except Exception:
+        session.rollback()
+        logger.exception("procesar_pago_deuna falló para id=%s (el pago quedó guardado)", pago.id)
+
+    return {"ok": True}
+
+
+@router.post("/api/webhooks/deuna")
+async def webhook_deuna(request: Request, session: Session = Depends(get_session)):
+    sucursal_id = await _validar_webhook(request)
+    raw = (await request.body()).decode("utf-8", errors="replace")
+    resultado = await run_in_threadpool(_guardar_notificacion, session, sucursal_id, raw)
+    return JSONResponse(resultado)
+
+
+def _guardar_heartbeat(session: Session, sucursal_id: int, raw: str):
+    bateria = extraer_body(raw).get("bateria")
+    hb = session.get(DeunaHeartbeat, sucursal_id) or DeunaHeartbeat(sucursal_id=sucursal_id)
+    hb.ultimo = datetime.now()
+    hb.bateria = (bateria or "")[:10] or None
+    session.add(hb)
+    session.commit()
+
+
+@router.post("/api/webhooks/deuna/heartbeat")
+async def webhook_deuna_heartbeat(request: Request, session: Session = Depends(get_session)):
+    sucursal_id = await _validar_webhook(request)
+    raw = (await request.body()).decode("utf-8", errors="replace")
+    await run_in_threadpool(_guardar_heartbeat, session, sucursal_id, raw)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Panel de administración (solo admin)
+# ---------------------------------------------------------------------------
+def _admin(request: Request, session: Session = Depends(get_session)) -> User:
+    from inventario_router import _get_current_user_from_request
+    user = _get_current_user_from_request(request, session)
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="Solo administradores")
+    return user
+
+
+def _serializar(p: PagoDeuna, session: Session) -> dict:
+    vinculo = None
+    if p.pago_id:
+        row = session.exec(select(Pago, Atencion, Paciente)
+                           .join(Atencion, Pago.atencion_id == Atencion.id)
+                           .join(Paciente, Atencion.paciente_id == Paciente.id)
+                           .where(Pago.id == p.pago_id)).first()
+        if row:
+            pg, at, pac = row
+            vinculo = {"tipo": "PAGO", "id": pg.id, "monto": float(pg.monto),
+                       "fecha": pg.fecha.isoformat(), "atencion_id": at.id,
+                       "paciente": f"{pac.nombres or ''} {pac.apellidos or ''}".strip()}
+    elif p.historial_abono_id:
+        row = session.exec(select(HistorialAbono, Paciente)
+                           .join(Paciente, HistorialAbono.paciente_id == Paciente.id)
+                           .where(HistorialAbono.id == p.historial_abono_id)).first()
+        if row:
+            ha, pac = row
+            vinculo = {"tipo": "ABONO", "id": ha.id, "monto": float(ha.monto),
+                       "fecha": ha.fecha.isoformat(), "atencion_id": ha.atencion_id,
+                       "paciente": f"{pac.nombres or ''} {pac.apellidos or ''}".strip()}
+    return {
+        "id": p.id,
+        "sucursal_id": p.sucursal_id,
+        "recibido_en": p.recibido_en.isoformat() if p.recibido_en else None,
+        "fecha_pago": p.fecha_pago.isoformat() if p.fecha_pago else None,
+        "pagador_nombre": p.pagador_nombre,
+        "monto": float(p.monto) if p.monto is not None else None,
+        "cuenta_ultimos4": p.cuenta_ultimos4,
+        "estado": p.estado,
+        "titulo_raw": p.titulo_raw,
+        "texto_raw": p.texto_raw,
+        "nota": p.nota,
+        "conciliado_en": p.conciliado_en.isoformat() if p.conciliado_en else None,
+        "vinculo": vinculo,
+    }
+
+
+@router.get("/api/deuna/pagos")
+def listar_pagos_deuna(
+    request: Request,
+    sucursal_id: int,
+    desde: Optional[date] = None,
+    hasta: Optional[date] = None,
+    estado: Optional[str] = None,
+    session: Session = Depends(get_session),
+    user: User = Depends(_admin),
+):
+    hoy = date.today()
+    desde = desde or hoy.replace(day=1)
+    hasta = hasta or hoy
+    q = (select(PagoDeuna)
+         .where(PagoDeuna.sucursal_id == sucursal_id)
+         .where(PagoDeuna.recibido_en >= datetime.combine(desde, datetime.min.time()))
+         .where(PagoDeuna.recibido_en < datetime.combine(hasta + timedelta(days=1), datetime.min.time()))
+         .order_by(PagoDeuna.recibido_en.desc()))
+    registros = session.exec(q).all()
+
+    resumen = {e: {"cantidad": 0, "monto": 0.0} for e in ESTADOS}
+    for p in registros:
+        r = resumen.setdefault(p.estado, {"cantidad": 0, "monto": 0.0})
+        r["cantidad"] += 1
+        r["monto"] += float(p.monto or 0)
+    for r in resumen.values():
+        r["monto"] = round(r["monto"], 2)
+
+    if estado:
+        registros = [p for p in registros if p.estado == estado]
+
+    items = []
+    for p in registros:
+        it = _serializar(p, session)
+        it["sugerencia"] = None
+        if p.estado == "nuevo" and p.monto is not None:
+            cands = buscar_candidatos(session, sucursal_id, p.monto,
+                                      p.fecha_pago or p.recibido_en.date(), dias=1,
+                                      excluir_deuna_id=p.id)
+            it["sugerencia"] = cands[0] if cands else None
+            it["num_candidatos"] = len(cands)
+        items.append(it)
+
+    hb = session.get(DeunaHeartbeat, sucursal_id)
+    heartbeat = None
+    if hb:
+        minutos = int((datetime.now() - hb.ultimo).total_seconds() // 60)
+        heartbeat = {"ultimo": hb.ultimo.isoformat(), "bateria": hb.bateria,
+                     "minutos": minutos, "alerta": minutos > HEARTBEAT_ALERTA_MIN}
+
+    return {
+        "items": items,
+        "resumen": resumen,
+        "desde": desde.isoformat(),
+        "hasta": hasta.isoformat(),
+        "heartbeat": heartbeat,
+        "webhook_configurado": sucursal_id in _secretos_por_sucursal(),
+    }
+
+
+@router.get("/api/deuna/pagos/{deuna_id}/candidatos")
+def candidatos_pago_deuna(deuna_id: int, dias: int = 3, todos: bool = False,
+                          session: Session = Depends(get_session), user: User = Depends(_admin)):
+    p = session.get(PagoDeuna, deuna_id)
+    if not p:
+        raise HTTPException(status_code=404, detail="No encontrado")
+    fecha_ref = p.fecha_pago or p.recibido_en.date()
+    dias = max(0, min(dias, 31))
+    return buscar_candidatos(session, p.sucursal_id, p.monto, fecha_ref, dias=dias,
+                             solo_mismo_monto=not todos, excluir_deuna_id=p.id)
+
+
+class ConciliarSchema(BaseModel):
+    tipo: str  # PAGO | ABONO
+    id: int
+    nota: Optional[str] = None
+
+
+@router.post("/api/deuna/pagos/{deuna_id}/conciliar")
+def conciliar_pago_deuna(deuna_id: int, data: ConciliarSchema,
+                         session: Session = Depends(get_session), user: User = Depends(_admin)):
+    p = session.get(PagoDeuna, deuna_id)
+    if not p:
+        raise HTTPException(status_code=404, detail="No encontrado")
+    if p.estado == "conciliado":
+        raise HTTPException(status_code=400, detail="Ya está conciliado")
+
+    pagos_usados, abonos_usados = _ids_ya_conciliados(session, excluir_deuna_id=p.id)
+    tipo = data.tipo.upper()
+    if tipo == "PAGO":
+        row = session.exec(select(Pago, Atencion).join(Atencion, Pago.atencion_id == Atencion.id)
+                           .where(Pago.id == data.id)).first()
+        if not row or row[1].sucursal_id != p.sucursal_id:
+            raise HTTPException(status_code=400, detail="El pago no existe o es de otra clínica")
+        if data.id in pagos_usados:
+            raise HTTPException(status_code=400, detail="Ese pago ya está conciliado con otra transferencia")
+        p.pago_id, p.historial_abono_id = data.id, None
+    elif tipo == "ABONO":
+        row = session.exec(select(HistorialAbono, Paciente)
+                           .join(Paciente, HistorialAbono.paciente_id == Paciente.id)
+                           .where(HistorialAbono.id == data.id)).first()
+        if not row or row[1].sucursal_id != p.sucursal_id:
+            raise HTTPException(status_code=400, detail="El abono no existe o es de otra clínica")
+        if data.id in abonos_usados:
+            raise HTTPException(status_code=400, detail="Ese abono ya está conciliado con otra transferencia")
+        p.historial_abono_id, p.pago_id = data.id, None
+    else:
+        raise HTTPException(status_code=400, detail="tipo debe ser PAGO o ABONO")
+
+    p.estado = "conciliado"
+    p.conciliado_por = user.id
+    p.conciliado_en = datetime.now()
+    if data.nota is not None:
+        p.nota = data.nota[:255]
+    session.add(p)
+    session.commit()
+    session.refresh(p)
+    return _serializar(p, session)
+
+
+@router.post("/api/deuna/pagos/{deuna_id}/desconciliar")
+def desconciliar_pago_deuna(deuna_id: int, session: Session = Depends(get_session),
+                            user: User = Depends(_admin)):
+    p = session.get(PagoDeuna, deuna_id)
+    if not p:
+        raise HTTPException(status_code=404, detail="No encontrado")
+    p.pago_id = None
+    p.historial_abono_id = None
+    p.conciliado_por = None
+    p.conciliado_en = None
+    p.estado = "nuevo" if p.monto is not None and p.pagador_nombre else "sin_parsear"
+    session.add(p)
+    session.commit()
+    session.refresh(p)
+    return _serializar(p, session)
+
+
+class EstadoSchema(BaseModel):
+    estado: str  # duplicado | nuevo
+    nota: Optional[str] = None
+
+
+@router.post("/api/deuna/pagos/{deuna_id}/estado")
+def cambiar_estado_pago_deuna(deuna_id: int, data: EstadoSchema,
+                              session: Session = Depends(get_session), user: User = Depends(_admin)):
+    """Permite marcar a mano una transferencia como duplicada (o devolverla a pendiente)."""
+    p = session.get(PagoDeuna, deuna_id)
+    if not p:
+        raise HTTPException(status_code=404, detail="No encontrado")
+    if data.estado not in ("duplicado", "nuevo"):
+        raise HTTPException(status_code=400, detail="Estado no permitido")
+    if p.estado == "conciliado":
+        raise HTTPException(status_code=400, detail="Primero quite la conciliación")
+    if data.estado == "nuevo":
+        p.estado = "nuevo" if p.monto is not None and p.pagador_nombre else "sin_parsear"
+    else:
+        p.estado = "duplicado"
+    if data.nota is not None:
+        p.nota = data.nota[:255]
+    session.add(p)
+    session.commit()
+    session.refresh(p)
+    return _serializar(p, session)

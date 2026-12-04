@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Clínica HD - Transferencias Recibidas</title>
+    <link rel="icon" type="image/png" href="/static/favicon.png">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/axios/1.6.2/axios.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        [v-cloak] { display: none; }
+        body { font-family: 'Inter', system-ui, sans-serif; background: #f1f5f9; color: #0f172a; -webkit-font-smoothing: antialiased; }
+        .topbar { background: #fff; border-bottom: 1px solid #e2e8f0; position: sticky; top: 0; z-index: 40; }
+        .card-shadow { box-shadow: 0 4px 6px -1px rgba(0,0,0,.05), 0 2px 4px -2px rgba(0,0,0,.05); }
+        .modal-backdrop { background: rgba(15,23,42,.65); backdrop-filter: blur(4px); }
+        .tabular { font-variant-numeric: tabular-nums; }
+    </style>
+</head>
+<body class="min-h-screen">
+<div id="app" v-cloak>
+
+    <!-- TOPBAR -->
+    <header class="topbar px-4 sm:px-8 py-3 card-shadow">
+        <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <img src="/static/favicon.png" alt="Logo" class="w-8 h-8 rounded-lg" onerror="this.style.display='none'">
+                <div>
+                    <div class="flex items-center gap-2">
+                        <span class="font-extrabold text-slate-800 text-base tracking-tight">CLÍNICA HD</span>
+                        <span class="bg-indigo-100 text-indigo-700 font-bold text-xs px-2 py-0.5 rounded-full border border-indigo-200">Administración</span>
+                    </div>
+                    <p class="text-xs text-slate-500">Transferencias Deuna recibidas y conciliación</p>
+                </div>
+            </div>
+            <div class="flex items-center flex-wrap gap-2">
+                <a href="/recepcion" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300"><i class="fa-solid fa-arrow-left text-slate-500"></i> Recepción</a>
+                <a href="/gastos" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300"><i class="fa-solid fa-wallet text-emerald-600"></i> Gastos</a>
+                <a href="/admin" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300"><i class="fa-solid fa-sliders text-indigo-600"></i> Admin</a>
+                <button @click="logout" class="text-xs font-semibold text-red-600 hover:bg-red-50 px-2.5 py-1.5 rounded-lg" title="Cerrar sesión"><i class="fa-solid fa-right-from-bracket"></i></button>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto px-4 sm:px-8 py-6 space-y-5">
+
+        <div v-if="accesoDenegado" class="bg-red-50 border border-red-200 text-red-700 rounded-xl p-4 text-sm font-semibold">
+            <i class="fa-solid fa-ban mr-2"></i>Esta página es solo para administradores.
+        </div>
+
+        <template v-else>
+        <!-- FILTROS -->
+        <section class="bg-white rounded-2xl card-shadow border border-slate-200 p-4 flex flex-wrap items-end gap-3">
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 mb-1">Clínica</label>
+                <div class="flex rounded-lg border border-slate-300 overflow-hidden">
+                    <button v-for="s in sucursales" :key="s.id" @click="cambiarSucursal(s.id)"
+                        class="px-3 py-2 text-sm font-semibold"
+                        :class="sucursalId === s.id ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'">{{ s.nombre }}</button>
+                </div>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 mb-1">Desde</label>
+                <input type="date" v-model="desde" @change="cargar" class="border border-slate-300 rounded-lg px-3 py-2 text-sm">
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 mb-1">Hasta</label>
+                <input type="date" v-model="hasta" @change="cargar" class="border border-slate-300 rounded-lg px-3 py-2 text-sm">
+            </div>
+            <div class="flex gap-2">
+                <button @click="rango('hoy')" class="px-3 py-2 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300">Hoy</button>
+                <button @click="rango('ayer')" class="px-3 py-2 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300">Ayer</button>
+                <button @click="rango('mes')" class="px-3 py-2 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300">Este mes</button>
+            </div>
+            <button @click="cargar" class="ml-auto px-3 py-2 text-sm font-semibold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700">
+                <i class="fa-solid fa-rotate" :class="{ 'fa-spin': cargando }"></i> Actualizar
+            </button>
+        </section>
+
+        <!-- ESTADO DEL CELULAR -->
+        <div v-if="!webhookConfigurado" class="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl px-4 py-3 text-sm">
+            <i class="fa-solid fa-triangle-exclamation mr-2"></i>
+            Esta clínica aún no tiene clave configurada en el servidor (variable <code class="font-mono">DEUNA_WEBHOOK_SECRET_{{ sucursalId }}</code>). No recibirá transferencias.
+        </div>
+        <div v-else-if="!heartbeat" class="bg-slate-50 border border-slate-200 text-slate-600 rounded-xl px-4 py-3 text-sm">
+            <i class="fa-solid fa-mobile-screen mr-2"></i>El celular de esta clínica todavía no ha enviado ninguna señal de vida.
+        </div>
+        <div v-else-if="heartbeat.alerta" class="bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-3 text-sm font-semibold">
+            <i class="fa-solid fa-mobile-screen mr-2"></i>
+            El celular no reporta hace {{ textoMinutos(heartbeat.minutos) }} (última señal {{ fechaHora(heartbeat.ultimo) }}<span v-if="heartbeat.bateria">, batería {{ heartbeat.bateria }}%</span>). Pueden estar llegando transferencias que no se registran.
+        </div>
+        <div v-else class="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-4 py-3 text-sm">
+            <i class="fa-solid fa-mobile-screen mr-2"></i>
+            Celular activo · última señal hace {{ textoMinutos(heartbeat.minutos) }}<span v-if="heartbeat.bateria"> · batería {{ heartbeat.bateria }}%</span>
+        </div>
+
+        <!-- RESUMEN -->
+        <section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <button @click="filtroEstado = ''" class="text-left bg-white rounded-2xl card-shadow border p-4" :class="filtroEstado === '' ? 'border-indigo-400 ring-2 ring-indigo-100' : 'border-slate-200'">
+                <p class="text-xs font-semibold text-slate-500 uppercase">Total recibido</p>
+                <p class="text-2xl font-extrabold tabular mt-1">{{ money(totalRecibido) }}</p>
+                <p class="text-xs text-slate-500">{{ cantidadRecibida }} transferencias</p>
+            </button>
+            <button @click="filtroEstado = 'conciliado'" class="text-left bg-white rounded-2xl card-shadow border p-4" :class="filtroEstado === 'conciliado' ? 'border-emerald-400 ring-2 ring-emerald-100' : 'border-slate-200'">
+                <p class="text-xs font-semibold text-emerald-700 uppercase">Conciliado</p>
+                <p class="text-2xl font-extrabold tabular mt-1 text-emerald-700">{{ money(resumen.conciliado?.monto) }}</p>
+                <p class="text-xs text-slate-500">{{ resumen.conciliado?.cantidad || 0 }} transferencias</p>
+            </button>
+            <button @click="filtroEstado = 'nuevo'" class="text-left bg-white rounded-2xl card-shadow border p-4" :class="filtroEstado === 'nuevo' ? 'border-amber-400 ring-2 ring-amber-100' : 'border-slate-200'">
+                <p class="text-xs font-semibold text-amber-700 uppercase">Por conciliar</p>
+                <p class="text-2xl font-extrabold tabular mt-1 text-amber-700">{{ money(resumen.nuevo?.monto) }}</p>
+                <p class="text-xs text-slate-500">{{ resumen.nuevo?.cantidad || 0 }} transferencias</p>
+            </button>
+            <button @click="filtroEstado = 'sin_parsear'" class="text-left bg-white rounded-2xl card-shadow border p-4" :class="filtroEstado === 'sin_parsear' ? 'border-red-400 ring-2 ring-red-100' : 'border-slate-200'">
+                <p class="text-xs font-semibold text-red-700 uppercase">Por revisar</p>
+                <p class="text-2xl font-extrabold tabular mt-1 text-red-700">{{ resumen.sin_parsear?.cantidad || 0 }}</p>
+                <p class="text-xs text-slate-500">no se pudo leer el texto<span v-if="resumen.duplicado?.cantidad"> · {{ resumen.duplicado.cantidad }} duplicadas</span></p>
+            </button>
+        </section>
+
+        <!-- TABLA -->
+        <section class="bg-white rounded-2xl card-shadow border border-slate-200 overflow-hidden">
+            <div class="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <h2 class="font-bold text-slate-800">
+                    Transferencias recibidas
+                    <span v-if="filtroEstado" class="ml-2 text-xs font-semibold px-2 py-0.5 rounded-full" :class="badge(filtroEstado)">{{ etiqueta(filtroEstado) }}</span>
+                </h2>
+                <div class="flex gap-1 text-xs">
+                    <button v-for="e in ['', 'nuevo', 'conciliado', 'sin_parsear', 'duplicado']" :key="e" @click="filtroEstado = e"
+                        class="px-2.5 py-1 rounded-md font-semibold"
+                        :class="filtroEstado === e ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'">{{ e ? etiqueta(e) : 'Todas' }}</button>
+                </div>
+            </div>
+
+            <div v-if="cargando && !items.length" class="p-10 text-center text-slate-400 text-sm"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Cargando…</div>
+            <div v-else-if="!itemsFiltrados.length" class="p-10 text-center text-slate-400 text-sm">No hay transferencias en este período.</div>
+
+            <div v-else class="overflow-x-auto">
+                <table class="w-full text-sm">
+                    <thead class="bg-slate-50 text-slate-500 text-xs uppercase">
+                        <tr>
+                            <th class="text-left px-4 py-2 font-semibold">Recibido</th>
+                            <th class="text-left px-4 py-2 font-semibold">Pagador</th>
+                            <th class="text-right px-4 py-2 font-semibold">Monto</th>
+                            <th class="text-left px-4 py-2 font-semibold">Estado</th>
+                            <th class="text-left px-4 py-2 font-semibold">Pago del paciente</th>
+                            <th class="text-right px-4 py-2 font-semibold">Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        <tr v-for="t in itemsFiltrados" :key="t.id" class="hover:bg-slate-50 align-top">
+                            <td class="px-4 py-3 whitespace-nowrap">
+                                <div class="font-semibold text-slate-800">{{ fechaHora(t.recibido_en) }}</div>
+                                <div v-if="t.fecha_pago && t.fecha_pago !== t.recibido_en.slice(0,10)" class="text-xs text-slate-500">Fecha en banco: {{ fecha(t.fecha_pago) }}</div>
+                            </td>
+                            <td class="px-4 py-3">
+                                <div class="font-semibold text-slate-800">{{ t.pagador_nombre || '—' }}</div>
+                                <div v-if="t.cuenta_ultimos4" class="text-xs text-slate-500 font-mono">cta. ****{{ t.cuenta_ultimos4 }}</div>
+                                <div v-if="t.estado === 'sin_parsear'" class="text-xs text-red-600 mt-1 max-w-xs break-words">{{ t.texto_raw || t.titulo_raw || '(sin texto)' }}</div>
+                                <div v-if="t.nota" class="text-xs text-slate-500 italic mt-1">Nota: {{ t.nota }}</div>
+                            </td>
+                            <td class="px-4 py-3 text-right font-bold tabular whitespace-nowrap">{{ t.monto != null ? money(t.monto) : '—' }}</td>
+                            <td class="px-4 py-3"><span class="text-xs font-semibold px-2 py-0.5 rounded-full whitespace-nowrap" :class="badge(t.estado)">{{ etiqueta(t.estado) }}</span></td>
+                            <td class="px-4 py-3">
+                                <div v-if="t.vinculo" class="text-xs">
+                                    <div class="font-semibold text-emerald-700"><i class="fa-solid fa-link mr-1"></i>{{ t.vinculo.paciente }}</div>
+                                    <div class="text-slate-500">{{ t.vinculo.tipo === 'PAGO' ? 'Pago' : 'Abono' }} #{{ t.vinculo.id }}<span v-if="t.vinculo.atencion_id"> · Atención #{{ t.vinculo.atencion_id }}</span> · {{ money(t.vinculo.monto) }} · {{ fecha(t.vinculo.fecha) }}</div>
+                                </div>
+                                <div v-else-if="t.sugerencia" class="text-xs">
+                                    <div class="text-slate-500">Posible coincidencia<span v-if="t.num_candidatos > 1"> ({{ t.num_candidatos }})</span>:</div>
+                                    <div class="font-semibold text-slate-700">{{ t.sugerencia.paciente }}</div>
+                                    <div class="text-slate-500">{{ t.sugerencia.detalle }} · {{ fechaHora(t.sugerencia.fecha) }}</div>
+                                </div>
+                                <div v-else-if="t.estado === 'nuevo'" class="text-xs text-slate-400">Sin pago TR registrado con ese monto</div>
+                            </td>
+                            <td class="px-4 py-3 text-right whitespace-nowrap">
+                                <template v-if="t.estado === 'conciliado'">
+                                    <button @click="desconciliar(t)" class="text-xs font-semibold px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 border border-slate-200"><i class="fa-solid fa-link-slash mr-1"></i>Quitar</button>
+                                </template>
+                                <template v-else-if="t.estado === 'duplicado'">
+                                    <button @click="cambiarEstado(t, 'nuevo')" class="text-xs font-semibold px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 border border-slate-200"><i class="fa-solid fa-rotate-left mr-1"></i>Restaurar</button>
+                                </template>
+                                <template v-else>
+                                    <button v-if="t.sugerencia" @click="conciliarCon(t, t.sugerencia)" class="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 mr-1"><i class="fa-solid fa-check mr-1"></i>Confirmar</button>
+                                    <button @click="abrirModal(t)" class="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 mr-1"><i class="fa-solid fa-magnifying-glass mr-1"></i>Buscar pago</button>
+                                    <button @click="cambiarEstado(t, 'duplicado')" class="text-xs px-2 py-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50" title="Marcar como duplicada"><i class="fa-regular fa-clone"></i></button>
+                                </template>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        </template>
+    </main>
+
+    <!-- MODAL CONCILIAR -->
+    <div v-if="modal.abierto" class="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" @click.self="modal.abierto = false">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col">
+            <div class="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
+                <div>
+                    <h3 class="font-bold text-slate-800">Conciliar transferencia</h3>
+                    <p class="text-sm text-slate-600 mt-0.5">
+                        <span class="font-semibold">{{ modal.t.pagador_nombre || 'Pagador desconocido' }}</span>
+                        · <span class="font-bold">{{ modal.t.monto != null ? money(modal.t.monto) : 'monto desconocido' }}</span>
+                        · {{ fechaHora(modal.t.recibido_en) }}
+                    </p>
+                </div>
+                <button @click="modal.abierto = false" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+            </div>
+            <div class="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center gap-4 text-sm">
+                <label class="flex items-center gap-2"><input type="checkbox" v-model="modal.todos" @change="buscarCandidatos"> Mostrar otros montos</label>
+                <label class="flex items-center gap-2">Rango:
+                    <select v-model.number="modal.dias" @change="buscarCandidatos" class="border border-slate-300 rounded-md px-2 py-1 text-sm">
+                        <option :value="0">mismo día</option><option :value="1">±1 día</option><option :value="3">±3 días</option><option :value="7">±7 días</option><option :value="15">±15 días</option>
+                    </select>
+                </label>
+            </div>
+            <div class="overflow-y-auto flex-1">
+                <div v-if="modal.cargando" class="p-8 text-center text-slate-400 text-sm"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Buscando…</div>
+                <div v-else-if="!modal.candidatos.length" class="p-8 text-center text-slate-500 text-sm">
+                    No hay pagos por transferencia sin conciliar que coincidan.<br>
+                    <span class="text-xs text-slate-400">Verifique que recepción haya registrado el pago como Transferencia (TR), o amplíe el rango.</span>
+                </div>
+                <ul v-else class="divide-y divide-slate-100">
+                    <li v-for="c in modal.candidatos" :key="c.tipo + c.id" class="px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50">
+                        <div class="text-sm">
+                            <div class="font-semibold text-slate-800">{{ c.paciente }}</div>
+                            <div class="text-xs text-slate-500">
+                                <span class="font-semibold" :class="c.tipo === 'PAGO' ? 'text-indigo-600' : 'text-purple-600'">{{ c.tipo === 'PAGO' ? 'Pago' : 'Abono' }} #{{ c.id }}</span>
+                                · {{ c.detalle }} · {{ fechaHora(c.fecha) }}
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-3">
+                            <span class="font-bold tabular" :class="modal.t.monto != null && Math.abs(c.monto - modal.t.monto) > 0.005 ? 'text-amber-600' : 'text-slate-800'">{{ money(c.monto) }}</span>
+                            <button @click="conciliarCon(modal.t, c)" class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700">Conciliar</button>
+                        </div>
+                    </li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+const { createApp, ref, reactive, computed, onMounted, onUnmounted } = Vue;
+
+function getCookie(name) {
+    const parts = `; ${document.cookie}`.split(`; ${name}=`);
+    return parts.length === 2 ? parts.pop().split(';').shift() : null;
+}
+function isoLocal(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+createApp({
+    setup() {
+        const token = localStorage.getItem('token');
+        if (!token && !getCookie('access_token')) window.location.href = '/static/login.html';
+        if (token) axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+
+        const sucursales = [
+            { id: 1, nombre: 'La Magdalena' },
+            { id: 9, nombre: 'El Condado' },
+        ];
+        let guardada = 1;
+        try { guardada = Number(localStorage.getItem('transferencias_sucursal')) || Number(localStorage.getItem('sucursal_id')) || 1; } catch (e) {}
+        const sucursalId = ref(sucursales.some(s => s.id === guardada) ? guardada : 1);
+
+        const hoy = new Date();
+        const desde = ref(isoLocal(new Date(hoy.getFullYear(), hoy.getMonth(), 1)));
+        const hasta = ref(isoLocal(hoy));
+        const filtroEstado = ref('');
+        const items = ref([]);
+        const resumen = ref({});
+        const heartbeat = ref(null);
+        const webhookConfigurado = ref(true);
+        const cargando = ref(false);
+        const accesoDenegado = ref(false);
+
+        const modal = reactive({ abierto: false, t: {}, candidatos: [], todos: false, dias: 3, cargando: false });
+
+        const money = v => '$' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const fecha = iso => { if (!iso) return ''; const [y, m, d] = iso.slice(0, 10).split('-'); return `${d}/${m}/${y}`; };
+        const fechaHora = iso => iso ? `${fecha(iso)} ${iso.slice(11, 16)}` : '';
+        const textoMinutos = m => m < 60 ? `${m} min` : (m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 1440)} días`);
+        const etiqueta = e => ({ nuevo: 'Por conciliar', conciliado: 'Conciliado', sin_parsear: 'Por revisar', duplicado: 'Duplicado' }[e] || e);
+        const badge = e => ({
+            nuevo: 'bg-amber-50 text-amber-700 border border-amber-200',
+            conciliado: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
+            sin_parsear: 'bg-red-50 text-red-700 border border-red-200',
+            duplicado: 'bg-slate-100 text-slate-500 border border-slate-200',
+        }[e] || 'bg-slate-100 text-slate-600');
+
+        const itemsFiltrados = computed(() => filtroEstado.value ? items.value.filter(t => t.estado === filtroEstado.value) : items.value);
+        const totalRecibido = computed(() => ['nuevo', 'conciliado', 'sin_parsear'].reduce((a, e) => a + (resumen.value[e]?.monto || 0), 0));
+        const cantidadRecibida = computed(() => ['nuevo', 'conciliado', 'sin_parsear'].reduce((a, e) => a + (resumen.value[e]?.cantidad || 0), 0));
+
+        const manejarError = (e) => {
+            const st = e?.response?.status;
+            if (st === 401) { window.location.href = '/static/login.html'; return; }
+            if (st === 403) { accesoDenegado.value = true; return; }
+            Swal.fire('Error', e?.response?.data?.detail || 'No se pudo completar la operación', 'error');
+        };
+
+        const cargar = async () => {
+            cargando.value = true;
+            try {
+                const { data } = await axios.get('/api/deuna/pagos', { params: { sucursal_id: sucursalId.value, desde: desde.value, hasta: hasta.value } });
+                items.value = data.items;
+                resumen.value = data.resumen;
+                heartbeat.value = data.heartbeat;
+                webhookConfigurado.value = data.webhook_configurado;
+            } catch (e) { manejarError(e); }
+            finally { cargando.value = false; }
+        };
+
+        const cambiarSucursal = id => {
+            sucursalId.value = id;
+            try { localStorage.setItem('transferencias_sucursal', String(id)); } catch (e) {}
+            cargar();
+        };
+
+        const rango = tipo => {
+            const d = new Date();
+            if (tipo === 'hoy') { desde.value = hasta.value = isoLocal(d); }
+            else if (tipo === 'ayer') { d.setDate(d.getDate() - 1); desde.value = hasta.value = isoLocal(d); }
+            else { desde.value = isoLocal(new Date(d.getFullYear(), d.getMonth(), 1)); hasta.value = isoLocal(d); }
+            cargar();
+        };
+
+        const buscarCandidatos = async () => {
+            modal.cargando = true;
+            try {
+                const { data } = await axios.get(`/api/deuna/pagos/${modal.t.id}/candidatos`, { params: { dias: modal.dias, todos: modal.todos || modal.t.monto == null } });
+                modal.candidatos = data;
+            } catch (e) { manejarError(e); }
+            finally { modal.cargando = false; }
+        };
+
+        const abrirModal = t => {
+            Object.assign(modal, { abierto: true, t, candidatos: [], todos: t.monto == null, dias: 3 });
+            buscarCandidatos();
+        };
+
+        const conciliarCon = async (t, c) => {
+            const distinto = t.monto != null && Math.abs(c.monto - t.monto) > 0.005;
+            const r = await Swal.fire({
+                title: '¿Conciliar?',
+                html: `Transferencia de <b>${t.pagador_nombre || '—'}</b> por <b>${money(t.monto)}</b><br>con ${c.tipo === 'PAGO' ? 'el pago' : 'el abono'} #${c.id} de <b>${c.paciente}</b> por <b>${money(c.monto)}</b>` +
+                      (distinto ? '<br><br><span style="color:#b45309">Los montos no coinciden.</span>' : ''),
+                icon: distinto ? 'warning' : 'question',
+                input: distinto ? 'text' : undefined,
+                inputPlaceholder: distinto ? 'Nota (opcional): motivo de la diferencia' : undefined,
+                showCancelButton: true, confirmButtonText: 'Conciliar', cancelButtonText: 'Cancelar', confirmButtonColor: '#059669',
+            });
+            if (!r.isConfirmed) return;
+            try {
+                await axios.post(`/api/deuna/pagos/${t.id}/conciliar`, { tipo: c.tipo, id: c.id, nota: r.value || null });
+                modal.abierto = false;
+                await cargar();
+            } catch (e) { manejarError(e); }
+        };
+
+        const desconciliar = async t => {
+            const r = await Swal.fire({ title: '¿Quitar conciliación?', text: 'La transferencia volverá a quedar pendiente.', icon: 'warning', showCancelButton: true, confirmButtonText: 'Quitar', cancelButtonText: 'Cancelar' });
+            if (!r.isConfirmed) return;
+            try { await axios.post(`/api/deuna/pagos/${t.id}/desconciliar`); await cargar(); } catch (e) { manejarError(e); }
+        };
+
+        const cambiarEstado = async (t, estado) => {
+            if (estado === 'duplicado') {
+                const r = await Swal.fire({ title: '¿Marcar como duplicada?', text: 'No se contará en los totales.', icon: 'warning', showCancelButton: true, confirmButtonText: 'Marcar', cancelButtonText: 'Cancelar' });
+                if (!r.isConfirmed) return;
+            }
+            try { await axios.post(`/api/deuna/pagos/${t.id}/estado`, { estado }); await cargar(); } catch (e) { manejarError(e); }
+        };
+
+        const logout = () => {
+            localStorage.removeItem('token');
+            localStorage.removeItem('user_role');
+            document.cookie = 'access_token=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
+            document.cookie = 'user_role=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
+            window.location.href = '/static/login.html';
+        };
+
+        let timer = null;
+        onMounted(() => {
+            cargar();
+            timer = setInterval(() => { if (!modal.abierto && !document.hidden) cargar(); }, 60000);
+        });
+        onUnmounted(() => clearInterval(timer));
+
+        return {
+            sucursales, sucursalId, desde, hasta, filtroEstado, items, itemsFiltrados, resumen, heartbeat,
+            webhookConfigurado, cargando, accesoDenegado, modal, totalRecibido, cantidadRecibida,
+            money, fecha, fechaHora, textoMinutos, etiqueta, badge,
+            cargar, cambiarSucursal, rango, abrirModal, buscarCandidatos, conciliarCon, desconciliar, cambiarEstado, logout,
+        };
+    }
+}).mount('#app');
+</script>
+</body>
+</html>

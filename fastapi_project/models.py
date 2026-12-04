@@ -1,5 +1,5 @@
 from typing import Optional, List
-from datetime import datetime
+from datetime import datetime, date
 from decimal import Decimal
 from sqlmodel import Field, Relationship, SQLModel
 
@@ -555,3 +555,42 @@ class ConfiguracionCierre(SQLModel, table=True):
     def __str__(self):
         return f"Config Cierre (Activo: {self.cierre_automatico_activo})"
 
+
+
+# --- DEUNA: transferencias recibidas (notificaciones enviadas por MacroDroid) ---
+
+class PagoDeuna(SQLModel, table=True):
+    __tablename__ = "pagos_deuna"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    sucursal_id: Optional[int] = Field(default=None, foreign_key="sucursal.id", index=True)
+    recibido_en: datetime = Field(default_factory=datetime.now, index=True)  # hora del servidor
+    pagador_nombre: Optional[str] = Field(default=None, max_length=255)
+    monto: Optional[Decimal] = Field(default=None, max_digits=10, decimal_places=2)
+    cuenta_ultimos4: Optional[str] = Field(default=None, max_length=4)
+    fecha_pago: Optional[date] = Field(default=None, index=True)
+    titulo_raw: Optional[str] = None
+    texto_raw: Optional[str] = None
+    body_raw: Optional[str] = None
+    hash_dedupe: str = Field(max_length=64, index=True)
+    estado: str = Field(default="nuevo", max_length=20, index=True)  # nuevo | sin_parsear | conciliado | duplicado
+
+    # Conciliación con el pago del paciente (uno de los dos)
+    pago_id: Optional[int] = Field(default=None, foreign_key="pago.id")
+    historial_abono_id: Optional[int] = Field(default=None, foreign_key="historialabono.id")
+    # Sugerencia automática calculada al recibir (no concilia sola)
+    sugerido_tipo: Optional[str] = Field(default=None, max_length=10)  # PAGO | ABONO
+    sugerido_id: Optional[int] = None
+    conciliado_por: Optional[int] = Field(default=None, foreign_key="user.id")
+    conciliado_en: Optional[datetime] = None
+    nota: Optional[str] = Field(default=None, max_length=255)
+
+    created_at: datetime = Field(default_factory=datetime.now)
+
+
+class DeunaHeartbeat(SQLModel, table=True):
+    __tablename__ = "deuna_heartbeat"
+
+    sucursal_id: int = Field(foreign_key="sucursal.id", primary_key=True)
+    ultimo: datetime = Field(default_factory=datetime.now)
+    bateria: Optional[str] = Field(default=None, max_length=10)

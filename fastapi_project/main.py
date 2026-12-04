@@ -83,6 +83,8 @@ async def fix_proxy_headers(request: Request, call_next):
 # --- ROUTERS ---
 from inventario_router import router as inventario_router
 app.include_router(inventario_router)
+from deuna_router import router as deuna_router
+app.include_router(deuna_router)
 
 # --- AUTH SECURITY ---
 SECRET_KEY = "super_secret_key_change_this_in_production"
@@ -362,6 +364,10 @@ def gastos_page():
     response.headers["Pragma"] = "no-cache"
     response.headers["Expires"] = "0"
     return response
+
+@app.get("/transferencias", response_class=HTMLResponse)
+def transferencias_page():
+    return FileResponse("static/transferencias.html")
 
 @app.get("/cuadre", response_class=HTMLResponse)
 def cuadre_page():
