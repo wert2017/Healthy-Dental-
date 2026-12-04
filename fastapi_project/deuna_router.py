@@ -222,10 +222,16 @@ async def _validar_webhook(request: Request) -> int:
         raise HTTPException(status_code=403, detail="Solo HTTPS")
     if not _rate_limit_ok(request):
         raise HTTPException(status_code=429, detail="Demasiadas peticiones")
-    sucursal_id = sucursal_por_secreto(request.headers.get("x-webhook-secret"))
+    recibido = request.headers.get("x-webhook-secret")
+    sucursal_id = sucursal_por_secreto(recibido)
     if sucursal_id is None:
-        logger.warning("Webhook Deuna rechazado: clave inválida (ip=%s)",
-                       request.client.host if request.client else "?")
+        # Diagnóstico sin exponer la clave: solo si vino el header, su largo y qué clínicas están configuradas
+        logger.warning(
+            "Webhook Deuna rechazado: clave inválida (ip=%s, header=%s, largo=%s, claves_configuradas=%s, ua=%s)",
+            request.headers.get("x-forwarded-for") or (request.client.host if request.client else "?"),
+            "sí" if recibido else "NO", len(recibido or ""),
+            sorted(_secretos_por_sucursal().keys()) or "NINGUNA",
+            (request.headers.get("user-agent") or "")[:40])
         raise HTTPException(status_code=401, detail="No autorizado")
     return sucursal_id
 
