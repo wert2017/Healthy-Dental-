@@ -170,7 +170,9 @@
                                     <div class="text-slate-500">{{ t.vinculo.tipo === 'PAGO' ? 'Pago' : 'Abono' }} #{{ t.vinculo.id }}<span v-if="t.vinculo.atencion_id"> · Atención #{{ t.vinculo.atencion_id }}</span> · {{ money(t.vinculo.monto) }} · {{ fecha(t.vinculo.fecha) }}</div>
                                 </div>
                                 <div v-else-if="t.sugerencia" class="text-xs">
-                                    <div class="text-slate-500">Posible coincidencia<span v-if="t.num_candidatos > 1"> ({{ t.num_candidatos }})</span>:</div>
+                                    <div class="text-slate-500">Posible coincidencia<span v-if="t.num_candidatos > 1"> ({{ t.num_candidatos }})</span>:
+                                        <span v-if="t.sugerencia.coincide_nombre" class="text-indigo-600 font-semibold">nombre coincide</span>
+                                        <span v-else class="text-amber-600 font-semibold">solo monto</span></div>
                                     <div class="font-semibold text-slate-700">{{ t.sugerencia.paciente }}</div>
                                     <div class="text-slate-500">{{ t.sugerencia.detalle }} · {{ fechaHora(t.sugerencia.fecha) }}</div>
                                 </div>
@@ -226,11 +228,12 @@
                     </select>
                 </label>
             </div>
+            <p class="px-5 pt-3 text-xs text-slate-500">Pagos de pacientes registrados en recepción como <b>Transferencia (TR)</b> y aún sin conciliar, primero los que coinciden con el nombre de quien transfirió, luego por la hora más cercana.</p>
             <div class="overflow-y-auto flex-1">
                 <div v-if="modal.cargando" class="p-8 text-center text-slate-400 text-sm"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Buscando…</div>
                 <div v-else-if="!modal.candidatos.length" class="p-8 text-center text-slate-500 text-sm">
-                    No hay pagos por transferencia sin conciliar que coincidan.<br>
-                    <span class="text-xs text-slate-400">Verifique que recepción haya registrado el pago como Transferencia (TR), o amplíe el rango.</span>
+                    No hay pagos por transferencia sin conciliar que coincidan<span v-if="modal.dias === 0"> en el mismo día</span>.<br>
+                    <span class="text-xs text-slate-400">Verifique que recepción haya registrado el pago como Transferencia (TR), o amplíe el rango arriba.</span>
                 </div>
                 <ul v-else class="divide-y divide-slate-100">
                     <li v-for="c in modal.candidatos" :key="c.tipo + c.id" class="px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50">
@@ -239,6 +242,9 @@
                             <div class="text-xs text-slate-500">
                                 <span class="font-semibold" :class="c.tipo === 'PAGO' ? 'text-indigo-600' : 'text-purple-600'">{{ c.tipo === 'PAGO' ? 'Pago' : 'Abono' }} #{{ c.id }}</span>
                                 · {{ c.detalle }} · {{ fechaHora(c.fecha) }}
+                                <span v-if="c.coincide_nombre" class="ml-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">nombre coincide</span>
+                                <span v-if="c.dias_diferencia === 0" class="ml-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">mismo día</span>
+                                <span v-else class="ml-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">{{ Math.abs(c.dias_diferencia) }} día{{ Math.abs(c.dias_diferencia) === 1 ? '' : 's' }} {{ c.dias_diferencia < 0 ? 'antes' : 'después' }}</span>
                             </div>
                         </div>
                         <div class="flex items-center gap-3">
@@ -288,7 +294,7 @@ createApp({
         const cargando = ref(false);
         const accesoDenegado = ref(false);
 
-        const modal = reactive({ abierto: false, t: {}, candidatos: [], todos: false, dias: 3, cargando: false });
+        const modal = reactive({ abierto: false, t: {}, candidatos: [], todos: false, dias: 0, cargando: false });
 
         const money = v => '$' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         const fecha = iso => { if (!iso) return ''; const [y, m, d] = iso.slice(0, 10).split('-'); return `${d}/${m}/${y}`; };
@@ -349,7 +355,7 @@ createApp({
         };
 
         const abrirModal = t => {
-            Object.assign(modal, { abierto: true, t, candidatos: [], todos: t.monto == null, dias: 3 });
+            Object.assign(modal, { abierto: true, t, candidatos: [], todos: t.monto == null, dias: 0 });
             buscarCandidatos();
         };
 

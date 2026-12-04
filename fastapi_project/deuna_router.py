@@ -253,9 +253,29 @@ def _ids_ya_conciliados(session: Session, excluir_deuna_id: Optional[int] = None
     return pagos, abonos
 
 
+def _tokens_nombre(nombre: Optional[str]) -> List[str]:
+    import unicodedata
+    t = unicodedata.normalize("NFKD", (nombre or "").upper())
+    t = "".join(ch for ch in t if not unicodedata.combining(ch))
+    return [w for w in re.split(r"[^A-Z]+", t) if len(w) >= 3]
+
+
+def similitud_nombre(pagador: Optional[str], paciente: Optional[str]) -> float:
+    """Fracción de palabras del pagador que aparecen (aprox.) en el nombre del paciente.
+    Tolera errores de una letra: Daysi~Deysi, Coba~Cobo."""
+    from difflib import SequenceMatcher
+    a, b = _tokens_nombre(pagador), _tokens_nombre(paciente)
+    if not a or not b:
+        return 0.0
+    hits = sum(1 for x in a if any(SequenceMatcher(None, x, y).ratio() >= 0.75 for y in b))
+    return hits / len(a)
+
+
 def buscar_candidatos(session: Session, sucursal_id: int, monto: Optional[Decimal],
                       fecha_ref: date, dias: int = 1, solo_mismo_monto: bool = True,
-                      excluir_deuna_id: Optional[int] = None) -> List[dict]:
+                      excluir_deuna_id: Optional[int] = None,
+                      hora_ref: Optional[datetime] = None,
+                      pagador: Optional[str] = None) -> List[dict]:
     """Pagos TR y abonos por transferencia de la clínica, cercanos a la fecha, aún sin conciliar."""
     desde = datetime.combine(fecha_ref - timedelta(days=dias), datetime.min.time())
     hasta = datetime.combine(fecha_ref + timedelta(days=dias + 1), datetime.min.time())
@@ -294,9 +314,16 @@ def buscar_candidatos(session: Session, sucursal_id: int, monto: Optional[Decima
                     "monto": float(ha.monto), "paciente": _nombre(pac),
                     "detalle": ha.concepto or "Abono", "atencion_id": ha.atencion_id})
 
-    ref_dt = datetime.combine(fecha_ref, datetime.min.time()) + timedelta(hours=12)
+    # Ordena por cercanía a la hora en que llegó la transferencia (o al mediodía de la fecha del banco)
+    ref_dt = hora_ref if hora_ref and hora_ref.date() == fecha_ref else         datetime.combine(fecha_ref, datetime.min.time()) + timedelta(hours=12)
+    for c in out:
+        c["dias_diferencia"] = (datetime.fromisoformat(c["fecha"]).date() - fecha_ref).days
+        c["similitud_nombre"] = round(similitud_nombre(pagador, c["paciente"]), 2)
+        c["coincide_nombre"] = c["similitud_nombre"] >= 0.5
     monto_f = float(monto) if monto is not None else None
     out.sort(key=lambda c: (0 if monto_f is not None and abs(c["monto"] - monto_f) < 0.005 else 1,
+                            0 if c["coincide_nombre"] else 1,
+                            -c["similitud_nombre"],
                             abs((datetime.fromisoformat(c["fecha"]) - ref_dt).total_seconds())))
     return out
 
@@ -311,7 +338,8 @@ def procesar_pago_deuna(session: Session, pago: PagoDeuna) -> None:
         return
     fecha_ref = pago.fecha_pago or pago.recibido_en.date()
     cands = buscar_candidatos(session, pago.sucursal_id, pago.monto, fecha_ref, dias=1,
-                              excluir_deuna_id=pago.id)
+                              excluir_deuna_id=pago.id, hora_ref=pago.recibido_en,
+                              pagador=pago.pagador_nombre)
     if cands:
         pago.sugerido_tipo = cands[0]["tipo"]
         pago.sugerido_id = cands[0]["id"]
@@ -477,7 +505,8 @@ def listar_pagos_deuna(
         if p.estado == "nuevo" and p.monto is not None:
             cands = buscar_candidatos(session, sucursal_id, p.monto,
                                       p.fecha_pago or p.recibido_en.date(), dias=1,
-                                      excluir_deuna_id=p.id)
+                                      excluir_deuna_id=p.id, hora_ref=p.recibido_en,
+                                      pagador=p.pagador_nombre)
             it["sugerencia"] = cands[0] if cands else None
             it["num_candidatos"] = len(cands)
         items.append(it)
@@ -500,7 +529,7 @@ def listar_pagos_deuna(
 
 
 @router.get("/api/deuna/pagos/{deuna_id}/candidatos")
-def candidatos_pago_deuna(deuna_id: int, dias: int = 3, todos: bool = False,
+def candidatos_pago_deuna(deuna_id: int, dias: int = 0, todos: bool = False,
                           session: Session = Depends(get_session), user: User = Depends(_admin)):
     p = session.get(PagoDeuna, deuna_id)
     if not p:
@@ -508,7 +537,8 @@ def candidatos_pago_deuna(deuna_id: int, dias: int = 3, todos: bool = False,
     fecha_ref = p.fecha_pago or p.recibido_en.date()
     dias = max(0, min(dias, 31))
     return buscar_candidatos(session, p.sucursal_id, p.monto, fecha_ref, dias=dias,
-                             solo_mismo_monto=not todos, excluir_deuna_id=p.id)
+                             solo_mismo_monto=not todos, excluir_deuna_id=p.id,
+                             hora_ref=p.recibido_en, pagador=p.pagador_nombre)
 
 
 class ConciliarSchema(BaseModel):
