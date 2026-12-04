@@ -1025,6 +1025,20 @@ class CierresMesLink(BaseView):
     def cierres_page(self, request: Request):
         return RedirectResponse(url="/static/cierres_mes.html")
 
+class TransferenciasLink(BaseView):
+    name = "Transferencias Deuna"
+    icon = "fa-solid fa-building-columns"
+
+    def is_accessible(self, request: Request) -> bool:
+        return request.cookies.get("user_role") == "admin"
+
+    def is_visible(self, request: Request) -> bool:
+        return request.cookies.get("user_role") == "admin"
+
+    @expose("/transferencias", methods=["GET"])
+    def transferencias_page(self, request: Request):
+        return RedirectResponse(url="/transferencias")
+
 # --- APP STARTUP & SEEDING ---
 def seed_data(session: Session):
     # Seed Treatments
@@ -1118,6 +1132,7 @@ admin.add_view(InventarioDoctorAdmin)
 admin.add_view(UserAdmin)
 admin.add_view(MovimientosLink)
 admin.add_view(CierresMesLink)
+admin.add_view(TransferenciasLink)
 admin.add_view(RecetaAdmin)
 admin.add_view(CategoriaGastoAdmin)
 admin.add_view(SocioAdmin)
