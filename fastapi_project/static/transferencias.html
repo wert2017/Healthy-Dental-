@@ -316,7 +316,9 @@ createApp({
             const st = e?.response?.status;
             if (st === 401) { window.location.href = '/static/login.html'; return; }
             if (st === 403) { accesoDenegado.value = true; return; }
-            Swal.fire('Error', e?.response?.data?.detail || 'No se pudo completar la operación', 'error');
+            let det = e?.response?.data?.detail;
+            if (Array.isArray(det)) det = det.map(x => x.msg || JSON.stringify(x)).join('; ');
+            Swal.fire('Error', (typeof det === 'string' && det) ? det : `No se pudo completar la operación (código ${st || 'sin conexión'})`, 'error');
         };
 
         const cargar = async () => {
@@ -372,7 +374,7 @@ createApp({
             });
             if (!r.isConfirmed) return;
             try {
-                await axios.post(`/api/deuna/pagos/${t.id}/conciliar`, { tipo: c.tipo, id: c.id, nota: r.value || null });
+                await axios.post(`/api/deuna/pagos/${t.id}/conciliar`, { tipo: c.tipo, id: c.id, nota: (typeof r.value === 'string' && r.value.trim()) ? r.value.trim() : null });
                 modal.abierto = false;
                 await cargar();
             } catch (e) { manejarError(e); }
