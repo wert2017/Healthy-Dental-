@@ -165,18 +165,26 @@
                             <td class="px-4 py-3 text-right font-bold tabular whitespace-nowrap">{{ t.monto != null ? money(t.monto) : '—' }}</td>
                             <td class="px-4 py-3"><span class="text-xs font-semibold px-2 py-0.5 rounded-full whitespace-nowrap" :class="badge(t.estado)">{{ etiqueta(t.estado) }}</span></td>
                             <td class="px-4 py-3">
-                                <div v-if="t.vinculo" class="text-xs">
-                                    <div class="font-semibold text-emerald-700"><i class="fa-solid fa-link mr-1"></i>{{ t.vinculo.paciente }}</div>
-                                    <div class="text-slate-500">{{ t.vinculo.tipo === 'PAGO' ? 'Pago' : 'Abono' }} #{{ t.vinculo.id }}<span v-if="t.vinculo.atencion_id"> · Atención #{{ t.vinculo.atencion_id }}</span> · {{ money(t.vinculo.monto) }} · {{ fecha(t.vinculo.fecha) }}</div>
+                                <div v-if="t.vinculos && t.vinculos.length" class="text-xs space-y-1">
+                                    <div v-for="v in t.vinculos" :key="v.tipo + v.id">
+                                        <div class="font-semibold" :class="v.eliminado ? 'text-red-600' : 'text-emerald-700'"><i class="fa-solid fa-link mr-1"></i>{{ v.paciente }}</div>
+                                        <div class="text-slate-500">{{ v.tipo === 'PAGO' ? 'Pago' : 'Abono' }} #{{ v.id }}<span v-if="v.atencion_id"> · Atención #{{ v.atencion_id }}</span> · {{ money(v.monto) }}<span v-if="v.fecha"> · {{ fecha(v.fecha) }}</span></div>
+                                    </div>
+                                    <div v-if="t.vinculos.length > 1 || Math.abs(t.total_vinculado - (t.monto || 0)) > 0.005" class="font-semibold"
+                                        :class="Math.abs(t.total_vinculado - (t.monto || 0)) > 0.005 ? 'text-amber-600' : 'text-slate-600'">
+                                        Total pagos: {{ money(t.total_vinculado) }}<span v-if="Math.abs(t.total_vinculado - (t.monto || 0)) > 0.005"> (diferencia {{ money((t.monto || 0) - t.total_vinculado) }})</span>
+                                    </div>
                                 </div>
-                                <div v-else-if="t.sugerencia" class="text-xs">
-                                    <div class="text-slate-500">Posible coincidencia<span v-if="t.num_candidatos > 1"> ({{ t.num_candidatos }})</span>:
-                                        <span v-if="t.sugerencia.coincide_nombre" class="text-indigo-600 font-semibold">nombre coincide</span>
+                                <div v-else-if="t.sugerencia && t.sugerencia.length" class="text-xs">
+                                    <div class="text-slate-500">{{ t.sugerencia.length > 1 ? `Posible combinación (${t.sugerencia.length} pagos):` : 'Posible coincidencia:' }}
+                                        <span v-if="t.sugerencia.some(x => x.coincide_nombre)" class="text-indigo-600 font-semibold">nombre coincide</span>
                                         <span v-else class="text-amber-600 font-semibold">solo monto</span></div>
-                                    <div class="font-semibold text-slate-700">{{ t.sugerencia.paciente }}</div>
-                                    <div class="text-slate-500">{{ t.sugerencia.detalle }} · {{ fechaHora(t.sugerencia.fecha) }}</div>
+                                    <div v-for="sg in t.sugerencia" :key="sg.tipo + sg.id">
+                                        <span class="font-semibold text-slate-700">{{ sg.paciente }}</span>
+                                        <span class="text-slate-500"> · {{ money(sg.monto) }} · {{ sg.detalle }} · {{ fechaHora(sg.fecha).slice(11) }}</span>
+                                    </div>
                                 </div>
-                                <div v-else-if="t.estado === 'nuevo'" class="text-xs text-slate-400">Sin pago TR registrado con ese monto</div>
+                                <div v-else-if="t.estado === 'nuevo'" class="text-xs text-slate-400">Sin pago TR registrado que coincida</div>
                             </td>
                             <td class="px-4 py-3 text-right whitespace-nowrap">
                                 <template v-if="t.estado === 'conciliado'">
@@ -187,7 +195,7 @@
                                     <button @click="borrar(t)" class="text-xs px-2 py-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50" title="Borrar notificación"><i class="fa-solid fa-trash-can"></i></button>
                                 </template>
                                 <template v-else>
-                                    <button v-if="t.sugerencia" @click="conciliarCon(t, t.sugerencia)" class="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 mr-1"><i class="fa-solid fa-check mr-1"></i>Confirmar</button>
+                                    <button v-if="t.sugerencia && t.sugerencia.length" @click="conciliar(t, t.sugerencia)" class="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 mr-1"><i class="fa-solid fa-check mr-1"></i>Confirmar</button>
                                     <button @click="abrirModal(t)" class="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 mr-1"><i class="fa-solid fa-magnifying-glass mr-1"></i>Buscar pago</button>
                                     <button @click="cambiarEstado(t, 'duplicado')" class="text-xs px-2 py-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50" title="Marcar como duplicada"><i class="fa-regular fa-clone"></i></button>
                                     <button @click="borrar(t)" class="text-xs px-2 py-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50" title="Borrar notificación"><i class="fa-solid fa-trash-can"></i></button>
@@ -221,14 +229,15 @@
                 <button @click="modal.abierto = false" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
             </div>
             <div class="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center gap-4 text-sm">
-                <label class="flex items-center gap-2"><input type="checkbox" v-model="modal.todos" @change="buscarCandidatos"> Mostrar otros montos</label>
+                <label class="flex items-center gap-2"><input type="checkbox" v-model="modal.todos" @change="buscarCandidatos"> Mostrar montos mayores</label>
                 <label class="flex items-center gap-2">Rango:
                     <select v-model.number="modal.dias" @change="buscarCandidatos" class="border border-slate-300 rounded-md px-2 py-1 text-sm">
                         <option :value="0">mismo día</option><option :value="1">±1 día</option><option :value="3">±3 días</option><option :value="7">±7 días</option><option :value="15">±15 días</option>
                     </select>
                 </label>
             </div>
-            <p class="px-5 pt-3 text-xs text-slate-500">Pagos de pacientes registrados en recepción como <b>Transferencia (TR)</b> y aún sin conciliar, primero los que coinciden con el nombre de quien transfirió, luego por la hora más cercana.</p>
+            <p class="px-5 pt-3 text-xs text-slate-500">Pagos de pacientes registrados en recepción como <b>Transferencia (TR)</b> y aún sin conciliar, primero los que coinciden con el nombre de quien transfirió, luego por la hora más cercana.
+                Si una sola transferencia pagó a <b>varios pacientes</b>, marque todos sus pagos.</p>
             <div class="overflow-y-auto flex-1">
                 <div v-if="modal.cargando" class="p-8 text-center text-slate-400 text-sm"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Buscando…</div>
                 <div v-else-if="!modal.candidatos.length" class="p-8 text-center text-slate-500 text-sm">
@@ -236,8 +245,12 @@
                     <span class="text-xs text-slate-400">Verifique que recepción haya registrado el pago como Transferencia (TR), o amplíe el rango arriba.</span>
                 </div>
                 <ul v-else class="divide-y divide-slate-100">
-                    <li v-for="c in modal.candidatos" :key="c.tipo + c.id" class="px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50">
-                        <div class="text-sm">
+                    <li v-for="c in modal.candidatos" :key="c.tipo + c.id" @click="toggleSel(c)"
+                        class="px-5 py-3 flex items-center justify-between gap-3 cursor-pointer"
+                        :class="estaSel(c) ? 'bg-emerald-50' : 'hover:bg-slate-50'">
+                        <div class="text-sm flex items-start gap-3">
+                            <input type="checkbox" :checked="estaSel(c)" class="mt-1 w-4 h-4 accent-emerald-600 pointer-events-none">
+                            <div>
                             <div class="font-semibold text-slate-800">{{ c.paciente }}</div>
                             <div class="text-xs text-slate-500">
                                 <span class="font-semibold" :class="c.tipo === 'PAGO' ? 'text-indigo-600' : 'text-purple-600'">{{ c.tipo === 'PAGO' ? 'Pago' : 'Abono' }} #{{ c.id }}</span>
@@ -246,13 +259,26 @@
                                 <span v-if="c.dias_diferencia === 0" class="ml-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">mismo día</span>
                                 <span v-else class="ml-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">{{ Math.abs(c.dias_diferencia) }} día{{ Math.abs(c.dias_diferencia) === 1 ? '' : 's' }} {{ c.dias_diferencia < 0 ? 'antes' : 'después' }}</span>
                             </div>
+                            </div>
                         </div>
                         <div class="flex items-center gap-3">
-                            <span class="font-bold tabular" :class="modal.t.monto != null && Math.abs(c.monto - modal.t.monto) > 0.005 ? 'text-amber-600' : 'text-slate-800'">{{ money(c.monto) }}</span>
-                            <button @click="conciliarCon(modal.t, c)" class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700">Conciliar</button>
+                            <span class="font-bold tabular text-slate-800">{{ money(c.monto) }}</span>
                         </div>
                     </li>
                 </ul>
+            </div>
+            <div class="px-5 py-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50 rounded-b-2xl">
+                <div class="text-sm">
+                    <div>Seleccionado: <b class="tabular">{{ money(totalSel) }}</b> <span class="text-slate-500">({{ modal.sel.length }} pago{{ modal.sel.length === 1 ? '' : 's' }})</span> de <b class="tabular">{{ money(modal.t.monto) }}</b></div>
+                    <div v-if="modal.sel.length && modal.t.monto != null && Math.abs(totalSel - modal.t.monto) > 0.005" class="text-xs font-semibold text-amber-600">
+                        {{ totalSel < modal.t.monto ? 'Faltan' : 'Sobran' }} {{ money(Math.abs(modal.t.monto - totalSel)) }}
+                    </div>
+                    <div v-else-if="modal.sel.length" class="text-xs font-semibold text-emerald-600"><i class="fa-solid fa-check mr-1"></i>Cuadra exacto</div>
+                </div>
+                <button :disabled="!modal.sel.length" @click="conciliar(modal.t, modal.sel)"
+                    class="text-sm font-semibold px-4 py-2 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed">
+                    <i class="fa-solid fa-check mr-1"></i>Conciliar{{ modal.sel.length > 1 ? ` ${modal.sel.length} pagos` : '' }}
+                </button>
             </div>
         </div>
     </div>
@@ -294,7 +320,10 @@ createApp({
         const cargando = ref(false);
         const accesoDenegado = ref(false);
 
-        const modal = reactive({ abierto: false, t: {}, candidatos: [], todos: false, dias: 0, cargando: false });
+        const modal = reactive({ abierto: false, t: {}, candidatos: [], sel: [], todos: false, dias: 0, cargando: false });
+        const estaSel = c => modal.sel.some(x => x.tipo === c.tipo && x.id === c.id);
+        const toggleSel = c => { modal.sel = estaSel(c) ? modal.sel.filter(x => !(x.tipo === c.tipo && x.id === c.id)) : [...modal.sel, c]; };
+        const totalSel = computed(() => Math.round(modal.sel.reduce((a, x) => a + x.monto, 0) * 100) / 100);
 
         const money = v => '$' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         const fecha = iso => { if (!iso) return ''; const [y, m, d] = iso.slice(0, 10).split('-'); return `${d}/${m}/${y}`; };
@@ -350,23 +379,26 @@ createApp({
         const buscarCandidatos = async () => {
             modal.cargando = true;
             try {
-                const { data } = await axios.get(`/api/deuna/pagos/${modal.t.id}/candidatos`, { params: { dias: modal.dias, todos: modal.todos || modal.t.monto == null } });
+                const { data } = await axios.get(`/api/deuna/pagos/${modal.t.id}/candidatos`, { params: { dias: modal.dias, modo: (modal.todos || modal.t.monto == null) ? 'todos' : 'hasta' } });
                 modal.candidatos = data;
             } catch (e) { manejarError(e); }
             finally { modal.cargando = false; }
         };
 
         const abrirModal = t => {
-            Object.assign(modal, { abierto: true, t, candidatos: [], todos: t.monto == null, dias: 0 });
+            Object.assign(modal, { abierto: true, t, candidatos: [], sel: [], todos: t.monto == null, dias: 0 });
             buscarCandidatos();
         };
 
-        const conciliarCon = async (t, c) => {
-            const distinto = t.monto != null && Math.abs(c.monto - t.monto) > 0.005;
+        const conciliar = async (t, lista) => {
+            const total = Math.round(lista.reduce((a, x) => a + x.monto, 0) * 100) / 100;
+            const distinto = t.monto != null && Math.abs(total - t.monto) > 0.005;
+            const filas = lista.map(c => `• ${c.tipo === 'PAGO' ? 'Pago' : 'Abono'} #${c.id} — <b>${c.paciente}</b> — ${money(c.monto)}`).join('<br>');
             const r = await Swal.fire({
                 title: '¿Conciliar?',
-                html: `Transferencia de <b>${t.pagador_nombre || '—'}</b> por <b>${money(t.monto)}</b><br>con ${c.tipo === 'PAGO' ? 'el pago' : 'el abono'} #${c.id} de <b>${c.paciente}</b> por <b>${money(c.monto)}</b>` +
-                      (distinto ? '<br><br><span style="color:#b45309">Los montos no coinciden.</span>' : ''),
+                html: `Transferencia de <b>${t.pagador_nombre || '—'}</b> por <b>${money(t.monto)}</b> con:<br><div style="text-align:left;display:inline-block;margin-top:8px">${filas}</div>` +
+                      (lista.length > 1 ? `<br><b>Total: ${money(total)}</b>` : '') +
+                      (distinto ? `<br><br><span style="color:#b45309">Los montos no coinciden (diferencia ${money((t.monto || 0) - total)}).</span>` : ''),
                 icon: distinto ? 'warning' : 'question',
                 input: distinto ? 'text' : undefined,
                 inputPlaceholder: distinto ? 'Nota (opcional): motivo de la diferencia' : undefined,
@@ -374,7 +406,10 @@ createApp({
             });
             if (!r.isConfirmed) return;
             try {
-                await axios.post(`/api/deuna/pagos/${t.id}/conciliar`, { tipo: c.tipo, id: c.id, nota: (typeof r.value === 'string' && r.value.trim()) ? r.value.trim() : null });
+                await axios.post(`/api/deuna/pagos/${t.id}/conciliar`, {
+                    items: lista.map(c => ({ tipo: c.tipo, id: c.id })),
+                    nota: (typeof r.value === 'string' && r.value.trim()) ? r.value.trim() : null,
+                });
                 modal.abierto = false;
                 await cargar();
             } catch (e) { manejarError(e); }
@@ -424,7 +459,7 @@ createApp({
             sucursales, sucursalId, desde, hasta, filtroEstado, items, itemsFiltrados, resumen, heartbeat,
             webhookConfigurado, cargando, accesoDenegado, modal, totalRecibido, cantidadRecibida,
             money, fecha, fechaHora, textoMinutos, etiqueta, badge,
-            cargar, cambiarSucursal, rango, abrirModal, buscarCandidatos, conciliarCon, desconciliar, cambiarEstado, borrar, logout,
+            cargar, cambiarSucursal, rango, abrirModal, buscarCandidatos, conciliar, estaSel, toggleSel, totalSel, desconciliar, cambiarEstado, borrar, logout,
         };
     }
 }).mount('#app');

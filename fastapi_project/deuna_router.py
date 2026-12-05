@@ -35,11 +35,11 @@ from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from sqlmodel import Session, select
+from sqlmodel import Session, SQLModel, select
 from starlette.concurrency import run_in_threadpool
 
-from database import get_session
-from models import PagoDeuna, DeunaHeartbeat, Pago, Atencion, Paciente, HistorialAbono, User
+from database import get_session, engine
+from models import PagoDeuna, DeunaHeartbeat, ConciliacionDeuna, Pago, Atencion, Paciente, HistorialAbono, User
 
 logger = logging.getLogger("deuna")
 
@@ -239,17 +239,45 @@ async def _validar_webhook(request: Request) -> int:
 # ---------------------------------------------------------------------------
 # Lógica de negocio post-guardado
 # ---------------------------------------------------------------------------
+@router.on_event("startup")
+def _preparar_conciliaciones():
+    """Crea la tabla de vínculos y copia los vínculos antiguos (1 pago por transferencia)."""
+    try:
+        SQLModel.metadata.create_all(engine, tables=[PagoDeuna.__table__, DeunaHeartbeat.__table__,
+                                                     ConciliacionDeuna.__table__])
+        with Session(engine) as s:
+            ya = {r for r in s.exec(select(ConciliacionDeuna.deuna_id)).all()}
+            legacy = s.exec(select(PagoDeuna).where(
+                (PagoDeuna.pago_id.is_not(None)) | (PagoDeuna.historial_abono_id.is_not(None)))).all()
+            n = 0
+            for p in legacy:
+                if p.id in ya:
+                    continue
+                if p.pago_id:
+                    obj = s.get(Pago, p.pago_id)
+                    tipo, ref = "PAGO", p.pago_id
+                else:
+                    obj = s.get(HistorialAbono, p.historial_abono_id)
+                    tipo, ref = "ABONO", p.historial_abono_id
+                if obj is None:
+                    continue
+                s.add(ConciliacionDeuna(deuna_id=p.id, tipo=tipo, ref_id=ref, monto=obj.monto,
+                                        creado_por=p.conciliado_por, creado_en=p.conciliado_en or datetime.now()))
+                n += 1
+            if n:
+                s.commit()
+                logger.info("Conciliaciones Deuna migradas a tabla de vínculos: %s", n)
+    except Exception:
+        logger.exception("No se pudo preparar conciliaciones_deuna")
+
+
 def _ids_ya_conciliados(session: Session, excluir_deuna_id: Optional[int] = None):
-    q = select(PagoDeuna.pago_id, PagoDeuna.historial_abono_id).where(
-        (PagoDeuna.pago_id.is_not(None)) | (PagoDeuna.historial_abono_id.is_not(None)))
+    q = select(ConciliacionDeuna.tipo, ConciliacionDeuna.ref_id)
     if excluir_deuna_id:
-        q = q.where(PagoDeuna.id != excluir_deuna_id)
+        q = q.where(ConciliacionDeuna.deuna_id != excluir_deuna_id)
     pagos, abonos = set(), set()
-    for pid, haid in session.exec(q).all():
-        if pid:
-            pagos.add(pid)
-        if haid:
-            abonos.add(haid)
+    for tipo, ref in session.exec(q).all():
+        (pagos if tipo == "PAGO" else abonos).add(ref)
     return pagos, abonos
 
 
@@ -273,6 +301,7 @@ def similitud_nombre(pagador: Optional[str], paciente: Optional[str]) -> float:
 
 def buscar_candidatos(session: Session, sucursal_id: int, monto: Optional[Decimal],
                       fecha_ref: date, dias: int = 1, solo_mismo_monto: bool = True,
+                      hasta_monto: bool = False,
                       excluir_deuna_id: Optional[int] = None,
                       hora_ref: Optional[datetime] = None,
                       pagador: Optional[str] = None) -> List[dict]:
@@ -292,7 +321,10 @@ def buscar_candidatos(session: Session, sucursal_id: int, monto: Optional[Decima
                 .where(Paciente.sucursal_id == sucursal_id)
                 .where(HistorialAbono.metodo_pago.in_(METODOS_TRANSFERENCIA))
                 .where(HistorialAbono.fecha >= desde).where(HistorialAbono.fecha < hasta))
-    if solo_mismo_monto and monto is not None:
+    if hasta_monto and monto is not None:      # sirve para armar combinaciones ($40 = 20 + 20)
+        q_pagos = q_pagos.where(Pago.monto <= monto)
+        q_abonos = q_abonos.where(HistorialAbono.monto <= monto)
+    elif solo_mismo_monto and monto is not None:
         q_pagos = q_pagos.where(Pago.monto == monto)
         q_abonos = q_abonos.where(HistorialAbono.monto == monto)
 
@@ -326,6 +358,36 @@ def buscar_candidatos(session: Session, sucursal_id: int, monto: Optional[Decima
                             -c["similitud_nombre"],
                             abs((datetime.fromisoformat(c["fecha"]) - ref_dt).total_seconds())))
     return out
+
+
+def sugerir_conciliacion(session: Session, p: PagoDeuna) -> List[dict]:
+    """Un pago del mismo monto; si no hay, la mejor combinación de 2-3 pagos del mismo día
+    que sume exactamente el monto (prefiere nombres que coinciden y horas cercanas)."""
+    if p.monto is None or p.sucursal_id is None:
+        return []
+    fecha_ref = p.fecha_pago or p.recibido_en.date()
+    kw = dict(excluir_deuna_id=p.id, hora_ref=p.recibido_en, pagador=p.pagador_nombre)
+    exactos = buscar_candidatos(session, p.sucursal_id, p.monto, fecha_ref, dias=1, **kw)
+    if exactos:
+        return [exactos[0]]
+    from itertools import combinations
+    menores = [c for c in buscar_candidatos(session, p.sucursal_id, p.monto, fecha_ref, dias=0,
+                                            hasta_monto=True, **kw)
+               if c["monto"] < float(p.monto) - 0.005][:12]
+    objetivo = int(round(float(p.monto) * 100))
+    ref_dt = p.recibido_en
+    mejor, mejor_key = None, None
+    for r in (2, 3):
+        for combo in combinations(menores, r):
+            if sum(int(round(c["monto"] * 100)) for c in combo) != objetivo:
+                continue
+            key = (-sum(c["similitud_nombre"] for c in combo),
+                   sum(abs((datetime.fromisoformat(c["fecha"]) - ref_dt).total_seconds()) for c in combo))
+            if mejor_key is None or key < mejor_key:
+                mejor, mejor_key = list(combo), key
+        if mejor:
+            break
+    return mejor or []
 
 
 def procesar_pago_deuna(session: Session, pago: PagoDeuna) -> None:
@@ -430,26 +492,33 @@ def _admin(request: Request, session: Session = Depends(get_session)) -> User:
 
 
 def _serializar(p: PagoDeuna, session: Session) -> dict:
-    vinculo = None
-    if p.pago_id:
-        row = session.exec(select(Pago, Atencion, Paciente)
-                           .join(Atencion, Pago.atencion_id == Atencion.id)
-                           .join(Paciente, Atencion.paciente_id == Paciente.id)
-                           .where(Pago.id == p.pago_id)).first()
-        if row:
-            pg, at, pac = row
-            vinculo = {"tipo": "PAGO", "id": pg.id, "monto": float(pg.monto),
-                       "fecha": pg.fecha.isoformat(), "atencion_id": at.id,
-                       "paciente": f"{pac.nombres or ''} {pac.apellidos or ''}".strip()}
-    elif p.historial_abono_id:
-        row = session.exec(select(HistorialAbono, Paciente)
-                           .join(Paciente, HistorialAbono.paciente_id == Paciente.id)
-                           .where(HistorialAbono.id == p.historial_abono_id)).first()
-        if row:
-            ha, pac = row
-            vinculo = {"tipo": "ABONO", "id": ha.id, "monto": float(ha.monto),
-                       "fecha": ha.fecha.isoformat(), "atencion_id": ha.atencion_id,
-                       "paciente": f"{pac.nombres or ''} {pac.apellidos or ''}".strip()}
+    vinculos = []
+    for v in session.exec(select(ConciliacionDeuna).where(ConciliacionDeuna.deuna_id == p.id)
+                          .order_by(ConciliacionDeuna.id)).all():
+        if v.tipo == "PAGO":
+            row = session.exec(select(Pago, Atencion, Paciente)
+                               .join(Atencion, Pago.atencion_id == Atencion.id)
+                               .join(Paciente, Atencion.paciente_id == Paciente.id)
+                               .where(Pago.id == v.ref_id)).first()
+            if row:
+                pg, at, pac = row
+                vinculos.append({"tipo": "PAGO", "id": pg.id, "monto": float(pg.monto),
+                                 "fecha": pg.fecha.isoformat(), "atencion_id": at.id,
+                                 "paciente": f"{pac.nombres or ''} {pac.apellidos or ''}".strip()})
+                continue
+        else:
+            row = session.exec(select(HistorialAbono, Paciente)
+                               .join(Paciente, HistorialAbono.paciente_id == Paciente.id)
+                               .where(HistorialAbono.id == v.ref_id)).first()
+            if row:
+                ha, pac = row
+                vinculos.append({"tipo": "ABONO", "id": ha.id, "monto": float(ha.monto),
+                                 "fecha": ha.fecha.isoformat(), "atencion_id": ha.atencion_id,
+                                 "paciente": f"{pac.nombres or ''} {pac.apellidos or ''}".strip()})
+                continue
+        # el pago/abono fue borrado en recepción
+        vinculos.append({"tipo": v.tipo, "id": v.ref_id, "monto": float(v.monto), "fecha": None,
+                         "atencion_id": None, "paciente": "(registro eliminado)", "eliminado": True})
     return {
         "id": p.id,
         "sucursal_id": p.sucursal_id,
@@ -463,7 +532,8 @@ def _serializar(p: PagoDeuna, session: Session) -> dict:
         "texto_raw": p.texto_raw,
         "nota": p.nota,
         "conciliado_en": p.conciliado_en.isoformat() if p.conciliado_en else None,
-        "vinculo": vinculo,
+        "vinculos": vinculos,
+        "total_vinculado": round(sum(v["monto"] for v in vinculos), 2),
     }
 
 
@@ -501,14 +571,9 @@ def listar_pagos_deuna(
     items = []
     for p in registros:
         it = _serializar(p, session)
-        it["sugerencia"] = None
+        it["sugerencia"] = []
         if p.estado == "nuevo" and p.monto is not None:
-            cands = buscar_candidatos(session, sucursal_id, p.monto,
-                                      p.fecha_pago or p.recibido_en.date(), dias=1,
-                                      excluir_deuna_id=p.id, hora_ref=p.recibido_en,
-                                      pagador=p.pagador_nombre)
-            it["sugerencia"] = cands[0] if cands else None
-            it["num_candidatos"] = len(cands)
+            it["sugerencia"] = sugerir_conciliacion(session, p)
         items.append(it)
 
     hb = session.get(DeunaHeartbeat, sucursal_id)
@@ -529,55 +594,84 @@ def listar_pagos_deuna(
 
 
 @router.get("/api/deuna/pagos/{deuna_id}/candidatos")
-def candidatos_pago_deuna(deuna_id: int, dias: int = 0, todos: bool = False,
+def candidatos_pago_deuna(deuna_id: int, dias: int = 0, todos: bool = False, modo: Optional[str] = None,
                           session: Session = Depends(get_session), user: User = Depends(_admin)):
     p = session.get(PagoDeuna, deuna_id)
     if not p:
         raise HTTPException(status_code=404, detail="No encontrado")
     fecha_ref = p.fecha_pago or p.recibido_en.date()
     dias = max(0, min(dias, 31))
+    modo = modo or ("todos" if todos else "hasta")   # exacto | hasta (montos <= transferencia) | todos
     return buscar_candidatos(session, p.sucursal_id, p.monto, fecha_ref, dias=dias,
-                             solo_mismo_monto=not todos, excluir_deuna_id=p.id,
+                             solo_mismo_monto=(modo == "exacto"), hasta_monto=(modo == "hasta"),
+                             excluir_deuna_id=p.id,
                              hora_ref=p.recibido_en, pagador=p.pagador_nombre)
 
 
-class ConciliarSchema(BaseModel):
+class ItemConciliacion(BaseModel):
     tipo: str  # PAGO | ABONO
     id: int
+
+
+class ConciliarSchema(BaseModel):
+    items: Optional[List[ItemConciliacion]] = None   # varios pagos para una transferencia
+    tipo: Optional[str] = None                       # compatibilidad: un solo pago
+    id: Optional[int] = None
     nota: Optional[str] = None
 
 
 @router.post("/api/deuna/pagos/{deuna_id}/conciliar")
 def conciliar_pago_deuna(deuna_id: int, data: ConciliarSchema,
                          session: Session = Depends(get_session), user: User = Depends(_admin)):
+    """Solo marca la transferencia y anota qué pago(s) del paciente cubre. No modifica pagos."""
     p = session.get(PagoDeuna, deuna_id)
     if not p:
         raise HTTPException(status_code=404, detail="No encontrado")
     if p.estado == "conciliado":
         raise HTTPException(status_code=400, detail="Ya está conciliado")
 
-    pagos_usados, abonos_usados = _ids_ya_conciliados(session, excluir_deuna_id=p.id)
-    tipo = data.tipo.upper()
-    if tipo == "PAGO":
-        row = session.exec(select(Pago, Atencion).join(Atencion, Pago.atencion_id == Atencion.id)
-                           .where(Pago.id == data.id)).first()
-        if not row or row[1].sucursal_id != p.sucursal_id:
-            raise HTTPException(status_code=400, detail="El pago no existe o es de otra clínica")
-        if data.id in pagos_usados:
-            raise HTTPException(status_code=400, detail="Ese pago ya está conciliado con otra transferencia")
-        p.pago_id, p.historial_abono_id = data.id, None
-    elif tipo == "ABONO":
-        row = session.exec(select(HistorialAbono, Paciente)
-                           .join(Paciente, HistorialAbono.paciente_id == Paciente.id)
-                           .where(HistorialAbono.id == data.id)).first()
-        if not row or row[1].sucursal_id != p.sucursal_id:
-            raise HTTPException(status_code=400, detail="El abono no existe o es de otra clínica")
-        if data.id in abonos_usados:
-            raise HTTPException(status_code=400, detail="Ese abono ya está conciliado con otra transferencia")
-        p.historial_abono_id, p.pago_id = data.id, None
-    else:
-        raise HTTPException(status_code=400, detail="tipo debe ser PAGO o ABONO")
+    items = list(data.items or [])
+    if not items and data.tipo and data.id:
+        items = [ItemConciliacion(tipo=data.tipo, id=data.id)]
+    if not items:
+        raise HTTPException(status_code=400, detail="Seleccione al menos un pago")
+    claves = {(i.tipo.upper(), i.id) for i in items}
+    if len(claves) != len(items):
+        raise HTTPException(status_code=400, detail="Hay pagos repetidos en la selección")
 
+    pagos_usados, abonos_usados = _ids_ya_conciliados(session, excluir_deuna_id=p.id)
+    vinculos = []
+    for it in items:
+        tipo = it.tipo.upper()
+        if tipo == "PAGO":
+            row = session.exec(select(Pago, Atencion).join(Atencion, Pago.atencion_id == Atencion.id)
+                               .where(Pago.id == it.id)).first()
+            if not row or row[1].sucursal_id != p.sucursal_id:
+                raise HTTPException(status_code=400, detail=f"El pago #{it.id} no existe o es de otra clínica")
+            if it.id in pagos_usados:
+                raise HTTPException(status_code=400, detail=f"El pago #{it.id} ya está conciliado con otra transferencia")
+            monto = row[0].monto
+        elif tipo == "ABONO":
+            row = session.exec(select(HistorialAbono, Paciente)
+                               .join(Paciente, HistorialAbono.paciente_id == Paciente.id)
+                               .where(HistorialAbono.id == it.id)).first()
+            if not row or row[1].sucursal_id != p.sucursal_id:
+                raise HTTPException(status_code=400, detail=f"El abono #{it.id} no existe o es de otra clínica")
+            if it.id in abonos_usados:
+                raise HTTPException(status_code=400, detail=f"El abono #{it.id} ya está conciliado con otra transferencia")
+            monto = row[0].monto
+        else:
+            raise HTTPException(status_code=400, detail="tipo debe ser PAGO o ABONO")
+        vinculos.append(ConciliacionDeuna(deuna_id=p.id, tipo=tipo, ref_id=it.id, monto=monto,
+                                          creado_por=user.id))
+
+    for v in session.exec(select(ConciliacionDeuna).where(ConciliacionDeuna.deuna_id == p.id)).all():
+        session.delete(v)
+    for v in vinculos:
+        session.add(v)
+    # columnas antiguas: se conservan solo como referencia del primer vínculo
+    p.pago_id = next((v.ref_id for v in vinculos if v.tipo == "PAGO"), None)
+    p.historial_abono_id = next((v.ref_id for v in vinculos if v.tipo == "ABONO"), None)
     p.estado = "conciliado"
     p.conciliado_por = user.id
     p.conciliado_en = datetime.now()
@@ -595,6 +689,8 @@ def desconciliar_pago_deuna(deuna_id: int, session: Session = Depends(get_sessio
     p = session.get(PagoDeuna, deuna_id)
     if not p:
         raise HTTPException(status_code=404, detail="No encontrado")
+    for v in session.exec(select(ConciliacionDeuna).where(ConciliacionDeuna.deuna_id == p.id)).all():
+        session.delete(v)
     p.pago_id = None
     p.historial_abono_id = None
     p.conciliado_por = None

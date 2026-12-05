@@ -36,3 +36,17 @@ CREATE TABLE IF NOT EXISTS deuna_heartbeat (
     ultimo       TIMESTAMP NOT NULL DEFAULT NOW(),
     bateria      VARCHAR(10)
 );
+
+-- v2: una transferencia puede conciliarse con varios pagos
+CREATE TABLE IF NOT EXISTS conciliaciones_deuna (
+    id          SERIAL PRIMARY KEY,
+    deuna_id    INTEGER NOT NULL REFERENCES pagos_deuna(id),
+    tipo        VARCHAR(10) NOT NULL,      -- PAGO | ABONO
+    ref_id      INTEGER NOT NULL,          -- pago.id o historialabono.id
+    monto       NUMERIC(10,2) NOT NULL DEFAULT 0,
+    creado_por  INTEGER REFERENCES "user"(id),
+    creado_en   TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_conciliaciones_deuna_deuna_id ON conciliaciones_deuna (deuna_id);
+CREATE INDEX IF NOT EXISTS ix_conciliaciones_deuna_ref_id   ON conciliaciones_deuna (ref_id);
+-- Los vínculos antiguos (pagos_deuna.pago_id / historial_abono_id) se copian al arrancar la app.

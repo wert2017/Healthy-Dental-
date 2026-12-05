@@ -594,3 +594,17 @@ class DeunaHeartbeat(SQLModel, table=True):
     sucursal_id: int = Field(foreign_key="sucursal.id", primary_key=True)
     ultimo: datetime = Field(default_factory=datetime.now)
     bateria: Optional[str] = Field(default=None, max_length=10)
+
+
+class ConciliacionDeuna(SQLModel, table=True):
+    """Vínculo transferencia Deuna -> pago/abono del paciente. Una transferencia puede cubrir
+    varios pagos (p. ej. $40 = $20 + $20 de dos pacientes). Un pago solo puede estar en una."""
+    __tablename__ = "conciliaciones_deuna"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    deuna_id: int = Field(foreign_key="pagos_deuna.id", index=True)
+    tipo: str = Field(max_length=10)  # PAGO | ABONO
+    ref_id: int = Field(index=True)   # Pago.id o HistorialAbono.id
+    monto: Decimal = Field(default=Decimal("0"), max_digits=10, decimal_places=2)
+    creado_por: Optional[int] = Field(default=None, foreign_key="user.id")
+    creado_en: datetime = Field(default_factory=datetime.now)

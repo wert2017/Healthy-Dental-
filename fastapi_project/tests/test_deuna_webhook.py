@@ -205,11 +205,12 @@ def test_panel_requiere_admin_y_concilia(client, engine):
     h = {"Authorization": f"Bearer {tok_admin}"}
     data = client.get("/api/deuna/pagos", params=params, headers=h).json()
     [item] = data["items"]
-    assert item["sugerencia"]["tipo"] == "PAGO"
+    [sug] = item["sugerencia"]
+    assert sug["tipo"] == "PAGO"
 
-    r = client.post(f"/api/deuna/pagos/{item['id']}/conciliar", json={"tipo": "PAGO", "id": item["sugerencia"]["id"]}, headers=h)
+    r = client.post(f"/api/deuna/pagos/{item['id']}/conciliar", json={"tipo": "PAGO", "id": sug["id"]}, headers=h)
     assert r.status_code == 200 and r.json()["estado"] == "conciliado"
-    assert r.json()["vinculo"]["paciente"] == "Juan Perez"
+    assert r.json()["vinculos"][0]["paciente"] == "Juan Perez"
 
 
 def test_borrar_solo_borra_la_notificacion(client, engine):
@@ -239,3 +240,51 @@ def test_borrar_solo_borra_la_notificacion(client, engine):
     assert _todos(engine) == []
     with Session(engine) as s:  # el pago del paciente sigue intacto
         assert s.exec(select(Pago)).one().monto == Decimal("20.00")
+
+
+
+def test_una_transferencia_paga_dos_pacientes(client, engine):
+    """$40 de un solo pagador cubre dos atenciones de $20 (p. ej. madre que paga por sus dos hijos)."""
+    from models import ConciliacionDeuna
+    with Session(engine) as s:
+        s.add(User(id=1, username="admin", hashed_password="x", role="admin"))
+        ids = []
+        for i, (nom, ape) in enumerate([("Luis", "Vera Paz"), ("Sofia", "Vera Paz"), ("Otro", "Distinto")]):
+            pac = Paciente(nombres=nom, apellidos=ape, sucursal_id=1, numero_identificacion=f"9{i}", historia_clinica=f"HC-9{i}")
+            s.add(pac); s.commit(); s.refresh(pac)
+            at = Atencion(paciente_id=pac.id, sucursal_id=1, fecha=datetime(2026, 12, 4, 10))
+            s.add(at); s.commit(); s.refresh(at)
+            pg = Pago(atencion_id=at.id, forma_pago="TR", monto=Decimal("20.00"), fecha=datetime(2026, 12, 4, 10, 5 + i))
+            s.add(pg); s.commit(); s.refresh(pg)
+            ids.append(pg.id)
+    texto = "Maria Vera Paz te pagó $40,00 desde la cta. ****1111 el 04 dic 2026"
+    _post(client, {"texto": texto})
+    tok = jwt.encode({"sub": "admin", "exp": datetime.utcnow() + timedelta(hours=1)},
+                     "super_secret_key_change_this_in_production", algorithm="HS256")
+    h = {"Authorization": f"Bearer {tok}"}
+    params = {"sucursal_id": 1, "desde": "2020-01-01", "hasta": "2030-01-01"}
+    [item] = client.get("/api/deuna/pagos", params=params, headers=h).json()["items"]
+
+    # sugiere la combinación de los dos hermanos (apellido coincide), no el paciente "Otro"
+    assert sorted(x["id"] for x in item["sugerencia"]) == ids[:2]
+
+    # la búsqueda manual muestra pagos de hasta $40
+    cands = client.get(f"/api/deuna/pagos/{item['id']}/candidatos", headers=h).json()
+    assert len(cands) == 3
+
+    r = client.post(f"/api/deuna/pagos/{item['id']}/conciliar",
+                    json={"items": [{"tipo": "PAGO", "id": ids[0]}, {"tipo": "PAGO", "id": ids[1]}]}, headers=h)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["estado"] == "conciliado" and len(body["vinculos"]) == 2 and body["total_vinculado"] == 40.0
+
+    # esos pagos ya no se ofrecen para otra transferencia
+    _post(client, {"texto": "Otro te pagó $20,00 desde la cta. ****2222 el 04 dic 2026"})
+    otro = [x for x in client.get("/api/deuna/pagos", params=params, headers=h).json()["items"] if x["id"] != item["id"]][0]
+    assert [x["id"] for x in otro["sugerencia"]] == [ids[2]]
+
+    # quitar la conciliación borra los vínculos, no los pagos
+    client.post(f"/api/deuna/pagos/{item['id']}/desconciliar", headers=h)
+    with Session(engine) as s:
+        assert s.exec(select(ConciliacionDeuna)).all() == []
+        assert len(s.exec(select(Pago)).all()) == 3
