@@ -184,6 +184,12 @@
                                         <span class="text-slate-500"> · {{ money(sg.monto) }} · {{ sg.detalle }} · {{ fechaHora(sg.fecha).slice(11) }}</span>
                                     </div>
                                 </div>
+                                <div v-else-if="t.deuda_sugerida" class="text-xs">
+                                    <div class="text-slate-500">Sin pago registrado. <span class="text-purple-700 font-semibold">¿Pago de deuda?</span></div>
+                                    <div><span class="font-semibold text-slate-700">{{ t.deuda_sugerida.paciente }}</span>
+                                        <span class="text-slate-500"> debe {{ money(t.deuda_sugerida.saldo) }} · Atención #{{ t.deuda_sugerida.atencion_id }} del {{ fecha(t.deuda_sugerida.fecha) }}</span></div>
+                                    <a :href="'/recepcion/editar/' + t.deuda_sugerida.atencion_id" target="_blank" class="text-purple-700 font-semibold hover:underline"><i class="fa-solid fa-arrow-up-right-from-square mr-1"></i>Abrir atención para registrar el pago</a>
+                                </div>
                                 <div v-else-if="t.estado === 'nuevo'" class="text-xs text-slate-400">Sin pago TR registrado que coincida</div>
                             </td>
                             <td class="px-4 py-3 text-right whitespace-nowrap">
@@ -235,6 +241,7 @@
                         <option :value="0">mismo día</option><option :value="1">±1 día</option><option :value="3">±3 días</option><option :value="7">±7 días</option><option :value="15">±15 días</option>
                     </select>
                 </label>
+                <button @click="buscarCandidatos" class="ml-auto text-xs font-semibold px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 border border-slate-300"><i class="fa-solid fa-rotate mr-1"></i>Actualizar búsqueda</button>
             </div>
             <p class="px-5 pt-3 text-xs text-slate-500">Pagos de pacientes registrados en recepción como <b>Transferencia (TR)</b> y aún sin conciliar, primero los que coinciden con el nombre de quien transfirió, luego por la hora más cercana.
                 Si una sola transferencia pagó a <b>varios pacientes</b>, marque todos sus pagos.</p>
@@ -266,6 +273,44 @@
                         </div>
                     </li>
                 </ul>
+
+                <!-- PACIENTES CON SALDO PENDIENTE -->
+                <div class="border-t-4 border-slate-100">
+                    <button @click="modal.verDeudores = !modal.verDeudores" class="w-full px-5 py-3 flex items-center justify-between text-left hover:bg-slate-50">
+                        <span class="text-sm font-semibold text-purple-800">
+                            <i class="fa-solid fa-file-invoice-dollar mr-1"></i>
+                            Pacientes con saldo pendiente ({{ modal.deudores.length }})
+                            <span v-if="modal.deudores.some(d => d.coincide_nombre)" class="ml-1 text-xs px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">hay nombre que coincide</span>
+                        </span>
+                        <i class="fa-solid text-slate-400" :class="modal.verDeudores ? 'fa-chevron-up' : 'fa-chevron-down'"></i>
+                    </button>
+                    <div v-if="modal.verDeudores">
+                        <p class="px-5 pb-2 text-xs text-slate-500">
+                            Si la transferencia es el pago de una deuda, primero registre el pago como <b>Transferencia (TR)</b> en la atención
+                            y luego pulse <b>Actualizar búsqueda</b>: aparecerá arriba para conciliarlo.
+                        </p>
+                        <div v-if="!modal.deudores.length" class="px-5 pb-4 text-xs text-slate-400">No hay atenciones con saldo pendiente en esta clínica.</div>
+                        <ul v-else class="divide-y divide-slate-100">
+                            <li v-for="d in modal.deudores" :key="d.atencion_id" class="px-5 py-2.5 flex items-center justify-between gap-3">
+                                <div class="text-sm">
+                                    <div class="font-semibold text-slate-800">{{ d.paciente }}</div>
+                                    <div class="text-xs text-slate-500">
+                                        Atención #{{ d.atencion_id }} · {{ fecha(d.fecha) }} · total {{ money(d.total) }} · pagado {{ money(d.pagado) }}
+                                        <span v-if="d.coincide_nombre" class="ml-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">nombre coincide</span>
+                                        <span v-if="d.saldo_igual" class="ml-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">saldo = transferencia</span>
+                                    </div>
+                                </div>
+                                <div class="flex items-center gap-3 whitespace-nowrap">
+                                    <span class="text-xs text-slate-500">debe</span>
+                                    <span class="font-bold tabular text-purple-700">{{ money(d.saldo) }}</span>
+                                    <a :href="'/recepcion/editar/' + d.atencion_id" target="_blank" class="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200">
+                                        <i class="fa-solid fa-arrow-up-right-from-square mr-1"></i>Abrir atención
+                                    </a>
+                                </div>
+                            </li>
+                        </ul>
+                    </div>
+                </div>
             </div>
             <div class="px-5 py-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50 rounded-b-2xl">
                 <div class="text-sm">
@@ -320,7 +365,7 @@ createApp({
         const cargando = ref(false);
         const accesoDenegado = ref(false);
 
-        const modal = reactive({ abierto: false, t: {}, candidatos: [], sel: [], todos: false, dias: 0, cargando: false });
+        const modal = reactive({ abierto: false, t: {}, candidatos: [], sel: [], deudores: [], verDeudores: false, todos: false, dias: 0, cargando: false });
         const estaSel = c => modal.sel.some(x => x.tipo === c.tipo && x.id === c.id);
         const toggleSel = c => { modal.sel = estaSel(c) ? modal.sel.filter(x => !(x.tipo === c.tipo && x.id === c.id)) : [...modal.sel, c]; };
         const totalSel = computed(() => Math.round(modal.sel.reduce((a, x) => a + x.monto, 0) * 100) / 100);
@@ -379,14 +424,21 @@ createApp({
         const buscarCandidatos = async () => {
             modal.cargando = true;
             try {
-                const { data } = await axios.get(`/api/deuna/pagos/${modal.t.id}/candidatos`, { params: { dias: modal.dias, modo: (modal.todos || modal.t.monto == null) ? 'todos' : 'hasta' } });
-                modal.candidatos = data;
+                const [rc, rd] = await Promise.all([
+                    axios.get(`/api/deuna/pagos/${modal.t.id}/candidatos`, { params: { dias: modal.dias, modo: (modal.todos || modal.t.monto == null) ? 'todos' : 'hasta' } }),
+                    axios.get(`/api/deuna/pagos/${modal.t.id}/deudores`),
+                ]);
+                modal.candidatos = rc.data;
+                // mantener selección válida tras actualizar
+                modal.sel = modal.sel.filter(x => rc.data.some(c => c.tipo === x.tipo && c.id === x.id));
+                modal.deudores = rd.data;
+                if (!rc.data.length || rd.data.some(d => d.coincide_nombre)) modal.verDeudores = true;
             } catch (e) { manejarError(e); }
             finally { modal.cargando = false; }
         };
 
         const abrirModal = t => {
-            Object.assign(modal, { abierto: true, t, candidatos: [], sel: [], todos: t.monto == null, dias: 0 });
+            Object.assign(modal, { abierto: true, t, candidatos: [], sel: [], deudores: [], verDeudores: false, todos: t.monto == null, dias: 0 });
             buscarCandidatos();
         };
 

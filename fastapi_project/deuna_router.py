@@ -40,7 +40,7 @@ from sqlmodel import Session, SQLModel, select
 from starlette.concurrency import run_in_threadpool
 
 from database import get_session, engine
-from models import PagoDeuna, DeunaHeartbeat, ConciliacionDeuna, Pago, Atencion, Paciente, HistorialAbono, User
+from models import PagoDeuna, DeunaHeartbeat, ConciliacionDeuna, Pago, Atencion, AtencionDetalle, Paciente, HistorialAbono, User
 
 logger = logging.getLogger("deuna")
 
@@ -391,6 +391,41 @@ def sugerir_conciliacion(session: Session, p: PagoDeuna) -> List[dict]:
     return mejor or []
 
 
+def buscar_deudores(session: Session, sucursal_id: int, monto: Optional[Decimal],
+                    pagador: Optional[str]) -> List[dict]:
+    """Atenciones de la clínica con saldo pendiente (total de detalles - pagos > 0.01),
+    con el mismo criterio que recepción. Sirve cuando la transferencia es el pago de una deuda
+    y recepción todavía no registró el pago."""
+    tot = (select(AtencionDetalle.atencion_id,
+                  func.sum(AtencionDetalle.precio_unitario * AtencionDetalle.cantidad).label("total"))
+           .group_by(AtencionDetalle.atencion_id).subquery())
+    pag = (select(Pago.atencion_id, func.sum(Pago.monto).label("pagado"))
+           .group_by(Pago.atencion_id).subquery())
+    q = (select(Atencion.id, Atencion.fecha, Paciente.id, Paciente.nombres, Paciente.apellidos,
+                tot.c.total, func.coalesce(pag.c.pagado, 0))
+         .join(tot, tot.c.atencion_id == Atencion.id)
+         .outerjoin(pag, pag.c.atencion_id == Atencion.id)
+         .join(Paciente, Atencion.paciente_id == Paciente.id)
+         .where(Atencion.sucursal_id == sucursal_id)
+         .where(tot.c.total - func.coalesce(pag.c.pagado, 0) > 0.01))
+    monto_f = float(monto) if monto is not None else None
+    out = []
+    for at_id, at_fecha, pac_id, nom, ape, total, pagado in session.exec(q).all():
+        saldo = round(float(total) - float(pagado), 2)
+        paciente = f"{nom or ''} {ape or ''}".strip()
+        sim = round(similitud_nombre(pagador, paciente), 2)
+        out.append({"atencion_id": at_id, "fecha": at_fecha.isoformat(), "paciente_id": pac_id,
+                    "paciente": paciente, "total": round(float(total), 2), "pagado": round(float(pagado), 2),
+                    "saldo": saldo, "similitud_nombre": sim, "coincide_nombre": sim >= 0.5,
+                    "saldo_igual": monto_f is not None and abs(saldo - monto_f) < 0.005,
+                    "cubre": monto_f is not None and saldo + 0.005 >= monto_f})
+    out.sort(key=lambda d: (0 if d["coincide_nombre"] else 1, 0 if d["saldo_igual"] else 1,
+                            -d["similitud_nombre"],
+                            abs(d["saldo"] - monto_f) if monto_f is not None else 0,
+                            d["fecha"]))
+    return out
+
+
 def procesar_pago_deuna(session: Session, pago: PagoDeuna) -> None:
     """
     Se ejecuta después de guardar cada transferencia. Hoy solo deja una sugerencia de
@@ -573,8 +608,14 @@ def listar_pagos_deuna(
     for p in registros:
         it = _serializar(p, session)
         it["sugerencia"] = []
+        it["deuda_sugerida"] = None
         if p.estado == "nuevo" and p.monto is not None:
             it["sugerencia"] = sugerir_conciliacion(session, p)
+            if not it["sugerencia"]:
+                # Sin pago registrado: ¿es alguien que debe dinero? (solo si el nombre coincide)
+                deud = [d for d in buscar_deudores(session, sucursal_id, p.monto, p.pagador_nombre)
+                        if d["coincide_nombre"]]
+                it["deuda_sugerida"] = deud[0] if deud else None
         items.append(it)
 
     hb = session.get(DeunaHeartbeat, sucursal_id)
@@ -607,6 +648,15 @@ def candidatos_pago_deuna(deuna_id: int, dias: int = 0, todos: bool = False, mod
                              solo_mismo_monto=(modo == "exacto"), hasta_monto=(modo == "hasta"),
                              excluir_deuna_id=p.id,
                              hora_ref=p.recibido_en, pagador=p.pagador_nombre)
+
+
+@router.get("/api/deuna/pagos/{deuna_id}/deudores")
+def deudores_pago_deuna(deuna_id: int, session: Session = Depends(get_session),
+                        user: User = Depends(_admin)):
+    p = session.get(PagoDeuna, deuna_id)
+    if not p:
+        raise HTTPException(status_code=404, detail="No encontrado")
+    return buscar_deudores(session, p.sucursal_id, p.monto, p.pagador_nombre)
 
 
 class ItemConciliacion(BaseModel):

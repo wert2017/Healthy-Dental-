@@ -310,3 +310,36 @@ def test_abono_por_transferencia_se_puede_conciliar(client, engine):
     assert [c["tipo"] for c in cands] == ["ABONO", "ABONO"]
     r = client.post(f"/api/deuna/pagos/{p.id}/conciliar", json={"items": [{"tipo": "ABONO", "id": cands[0]["id"]}]}, headers=h)
     assert r.status_code == 200 and r.json()["vinculos"][0]["tipo"] == "ABONO"
+
+
+def test_sugiere_paciente_con_deuda_si_no_hay_pago(client, engine):
+    from models import AtencionDetalle
+    with Session(engine) as s:
+        s.add(User(id=1, username="admin", hashed_password="x", role="admin"))
+        pac = Paciente(nombres="Juan", apellidos="Perez Lopez", sucursal_id=1, numero_identificacion="8", historia_clinica="HC-8")
+        otro = Paciente(nombres="Carla", apellidos="Mena", sucursal_id=1, numero_identificacion="9", historia_clinica="HC-9")
+        s.add(pac); s.add(otro); s.commit(); s.refresh(pac); s.refresh(otro)
+        # Juan: atención de $50 de hace un mes, pagó $30 -> debe $20
+        at = Atencion(paciente_id=pac.id, sucursal_id=1, fecha=datetime(2026, 11, 4, 10))
+        s.add(at); s.commit(); s.refresh(at)
+        s.add(AtencionDetalle(atencion_id=at.id, tratamiento_id=1, precio_unitario=Decimal("50.00"), cantidad=1))
+        s.add(Pago(atencion_id=at.id, forma_pago="EF", monto=Decimal("30.00"), fecha=datetime(2026, 11, 4, 10)))
+        # Carla: debe $20 pero el nombre no coincide
+        at2 = Atencion(paciente_id=otro.id, sucursal_id=1, fecha=datetime(2026, 11, 20, 10))
+        s.add(at2); s.commit(); s.refresh(at2)
+        s.add(AtencionDetalle(atencion_id=at2.id, tratamiento_id=1, precio_unitario=Decimal("20.00"), cantidad=1))
+        s.commit()
+        at_id = at.id
+
+    _post(client, {"texto": TEXTO_OK})  # Juan Perez Lopez te pagó $20
+    tok = jwt.encode({"sub": "admin", "exp": datetime.utcnow() + timedelta(hours=1)},
+                     "super_secret_key_change_this_in_production", algorithm="HS256")
+    h = {"Authorization": f"Bearer {tok}"}
+    [item] = client.get("/api/deuna/pagos", params={"sucursal_id": 1, "desde": "2020-01-01", "hasta": "2030-01-01"}, headers=h).json()["items"]
+    assert item["sugerencia"] == []
+    assert item["deuda_sugerida"]["atencion_id"] == at_id
+    assert item["deuda_sugerida"]["saldo"] == 20.0
+
+    deud = client.get(f"/api/deuna/pagos/{item['id']}/deudores", headers=h).json()
+    assert [d["paciente"] for d in deud] == ["Juan Perez Lopez", "Carla Mena"]
+    assert deud[0]["coincide_nombre"] and not deud[1]["coincide_nombre"]
