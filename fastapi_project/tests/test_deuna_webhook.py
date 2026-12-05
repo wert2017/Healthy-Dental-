@@ -288,3 +288,25 @@ def test_una_transferencia_paga_dos_pacientes(client, engine):
     with Session(engine) as s:
         assert s.exec(select(ConciliacionDeuna)).all() == []
         assert len(s.exec(select(Pago)).all()) == 3
+
+
+
+def test_abono_por_transferencia_se_puede_conciliar(client, engine):
+    """Abonos directos ('TRANSFERENCIA') y excedentes de atención ('Transferencia') aparecen como candidatos."""
+    from models import HistorialAbono
+    with Session(engine) as s:
+        s.add(User(id=1, username="admin", hashed_password="x", role="admin"))
+        pac = Paciente(nombres="Juan", apellidos="Perez Lopez", sucursal_id=1, numero_identificacion="7", historia_clinica="HC-7")
+        s.add(pac); s.commit(); s.refresh(pac)
+        s.add(HistorialAbono(paciente_id=pac.id, monto=Decimal("20.00"), metodo_pago="TRANSFERENCIA", fecha=datetime(2026, 12, 4, 9)))
+        s.add(HistorialAbono(paciente_id=pac.id, atencion_id=None, monto=Decimal("20.00"), metodo_pago="Transferencia", fecha=datetime(2026, 12, 4, 9, 30)))
+        s.commit()
+    _post(client, {"texto": TEXTO_OK})
+    tok = jwt.encode({"sub": "admin", "exp": datetime.utcnow() + timedelta(hours=1)},
+                     "super_secret_key_change_this_in_production", algorithm="HS256")
+    h = {"Authorization": f"Bearer {tok}"}
+    [p] = _todos(engine)
+    cands = client.get(f"/api/deuna/pagos/{p.id}/candidatos", headers=h).json()
+    assert [c["tipo"] for c in cands] == ["ABONO", "ABONO"]
+    r = client.post(f"/api/deuna/pagos/{p.id}/conciliar", json={"items": [{"tipo": "ABONO", "id": cands[0]["id"]}]}, headers=h)
+    assert r.status_code == 200 and r.json()["vinculos"][0]["tipo"] == "ABONO"

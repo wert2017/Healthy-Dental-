@@ -35,6 +35,7 @@ from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlmodel import Session, SQLModel, select
 from starlette.concurrency import run_in_threadpool
 
@@ -314,12 +315,12 @@ def buscar_candidatos(session: Session, sucursal_id: int, monto: Optional[Decima
                .join(Atencion, Pago.atencion_id == Atencion.id)
                .join(Paciente, Atencion.paciente_id == Paciente.id)
                .where(Atencion.sucursal_id == sucursal_id)
-               .where(Pago.forma_pago.in_(METODOS_TRANSFERENCIA))
+               .where(func.upper(func.trim(Pago.forma_pago)).in_(METODOS_TRANSFERENCIA))
                .where(Pago.fecha >= desde).where(Pago.fecha < hasta))
     q_abonos = (select(HistorialAbono, Paciente)
                 .join(Paciente, HistorialAbono.paciente_id == Paciente.id)
                 .where(Paciente.sucursal_id == sucursal_id)
-                .where(HistorialAbono.metodo_pago.in_(METODOS_TRANSFERENCIA))
+                .where(func.upper(func.trim(HistorialAbono.metodo_pago)).in_(METODOS_TRANSFERENCIA))
                 .where(HistorialAbono.fecha >= desde).where(HistorialAbono.fecha < hasta))
     if hasta_monto and monto is not None:      # sirve para armar combinaciones ($40 = 20 + 20)
         q_pagos = q_pagos.where(Pago.monto <= monto)
