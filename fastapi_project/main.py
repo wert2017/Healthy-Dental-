@@ -603,7 +603,8 @@ class PacienteAdmin(ModelView, model=Paciente):
         Paciente.telefono,
         Paciente.email,
         Paciente.doctor,
-        Paciente.saldo_favor,
+        # saldo_favor NO es editable aquí: la billetera solo cambia por
+        # recargas/devoluciones/pagos, que dejan HistorialAbono y auditoría.
         Paciente.ortodoncia_activa,
         Paciente.ortodoncia_observacion
     ]
@@ -612,7 +613,6 @@ class PacienteAdmin(ModelView, model=Paciente):
     form_overrides = {
         "tipo_identificacion": SelectField,
         "sexo": SelectField,
-        "saldo_favor": SafeDecimalField
     }
     form_widget_args = {}
     form_args = {
@@ -640,10 +640,6 @@ class PacienteAdmin(ModelView, model=Paciente):
             "validators": [wtforms.validators.Optional()]
         },
         "telefono": {
-            "validators": [wtforms.validators.Optional()]
-        },
-        "saldo_favor": {
-            "default": Decimal("0.0"),
             "validators": [wtforms.validators.Optional()]
         },
         "ortodoncia_activa": {
@@ -862,9 +858,10 @@ class AtencionDetalleAdmin(ModelView, model=AtencionDetalle):
     icon = "fa-solid fa-list-check"
     column_list = [AtencionDetalle.id, AtencionDetalle.atencion_id, AtencionDetalle.tratamiento, AtencionDetalle.doctor, AtencionDetalle.cantidad, AtencionDetalle.precio_unitario]
     form_columns = [AtencionDetalle.atencion, AtencionDetalle.tratamiento, AtencionDetalle.doctor, AtencionDetalle.cantidad, AtencionDetalle.precio_unitario, AtencionDetalle.porcentaje_comision]
-    can_create = True
-    can_edit = True
-    can_delete = True
+    # Solo lectura: los cambios se hacen desde la app (editar atención), que deja auditoría
+    can_create = False
+    can_edit = False
+    can_delete = False
 
     def is_accessible(self, request: Request) -> bool:
         return request.cookies.get("user_role") == "admin"
@@ -892,6 +889,16 @@ class AtencionDetalleAdmin(ModelView, model=AtencionDetalle):
 
 class PagoAdmin(ModelView, model=Pago):
     column_list = [Pago.id, Pago.forma_pago, Pago.monto, Pago.atencion_id]
+    # Solo lectura: los pagos se modifican desde la app, que ajusta billetera y deja auditoría
+    can_create = False
+    can_edit = False
+    can_delete = False
+
+    def is_accessible(self, request: Request) -> bool:
+        return request.cookies.get("user_role") == "admin"
+
+    def is_visible(self, request: Request) -> bool:
+        return request.cookies.get("user_role") == "admin"
 
     async def on_model_change(self, data, model, is_created, request: Request):
         fecha_target = data.get("fecha") or getattr(model, "fecha", None)
@@ -2654,24 +2661,54 @@ def update_detalle(detalle_id: int, data: UpdateDetail, session: Session = Depen
     if atencion:
         check_recepcion_time_limit(atencion, user)
 
+    # Snapshot previo para la auditoría
+    antes = {
+        "tratamiento": detalle.tratamiento.nombre if detalle.tratamiento else str(detalle.tratamiento_id),
+        "tratamiento_id": detalle.tratamiento_id,
+        "cantidad": detalle.cantidad,
+        "doctor_id": detalle.doctor_id,
+        "precio": Decimal(str(detalle.precio_unitario or 0)),
+        "comision": Decimal(str(detalle.porcentaje_comision or 0)),
+    }
+
     detalle.tratamiento_id = data.tratamiento_id
     detalle.cantidad = max(1, int(data.cantidad))
     detalle.doctor_id = data.doctor_id
-    
+
     # If the user sets a doctor, wipe the vendedor_id.
-    # Otherwise, preserve the existing vendedor_id or assign it to the updater if it's a new 'reception sale' assignment.
+    # Otherwise, preserve the existing vendedor_id.
     if data.doctor_id:
          detalle.vendedor_id = None
     elif data.vendedor_id is not None:
          detalle.vendedor_id = data.vendedor_id
-    elif detalle.vendedor_id is None and not data.doctor_id:
-         # If they explicitly chose 'recepcion' (doctor_id is None) and it had NO vendedor before, give it to them
-         user = session.exec(select(User).where(User.username == "admin")).first() # Can't get current user easily here without dependency, but let's just leave it as is if they just updated price.
-         
+
     detalle.precio_unitario = data.precio
     detalle.porcentaje_comision = data.comision
 
-    
+    # --- Auditoría de cambios ---
+    cambios = []
+    if antes["tratamiento_id"] != detalle.tratamiento_id:
+        nuevo_trat = session.get(Tratamiento, detalle.tratamiento_id)
+        cambios.append(f"tratamiento '{antes['tratamiento']}' → '{nuevo_trat.nombre if nuevo_trat else detalle.tratamiento_id}'")
+    nuevo_precio = Decimal(str(data.precio))
+    if antes["precio"] != nuevo_precio:
+        cambios.append(f"precio ${antes['precio']:.2f} → ${nuevo_precio:.2f}")
+    if antes["cantidad"] != detalle.cantidad:
+        cambios.append(f"cantidad {antes['cantidad']} → {detalle.cantidad}")
+    if antes["doctor_id"] != detalle.doctor_id:
+        cambios.append(f"doctor {antes['doctor_id'] or 'recepción'} → {detalle.doctor_id or 'recepción'}")
+    nueva_comision = Decimal(str(data.comision))
+    if antes["comision"] != nueva_comision:
+        cambios.append(f"comisión {antes['comision']:.2f}% → {nueva_comision:.2f}%")
+    if cambios:
+        registrar_log(
+            detalle.atencion_id,
+            "Tratamiento Modificado",
+            f"'{antes['tratamiento']}': " + ", ".join(cambios),
+            session,
+            user,
+        )
+
     session.add(detalle)
     session.commit()
     return {"message": "Detalle actualizado"}
