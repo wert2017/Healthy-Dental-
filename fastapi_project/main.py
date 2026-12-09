@@ -2746,8 +2746,19 @@ def update_atencion(atencion_id: int, data: UpdateAtencion, session: Session = D
         raise HTTPException(status_code=400, detail="No se puede modificar una atención validada")
 
     if data.observaciones is not None:
-        atencion.observaciones = data.observaciones
-        registrar_log(atencion_id, "Notas Actualizadas", "Se actualizaron las notas clínicas/evolución", session)
+        anterior = (atencion.observaciones or "").strip()
+        nueva = (data.observaciones or "").strip()
+        if anterior != nueva:
+            def _recortar(t, n=500):
+                return t if len(t) <= n else t[:n] + "…"
+            atencion.observaciones = data.observaciones
+            registrar_log(
+                atencion_id,
+                "Notas Actualizadas",
+                f"Antes: «{_recortar(anterior) or '(vacío)'}» → Ahora: «{_recortar(nueva) or '(vacío)'}»",
+                session,
+                user,
+            )
     
     session.add(atencion)
     session.commit()
@@ -4966,7 +4977,7 @@ def read_root():
 
 
 
-RECEPCION_EDIT_HOURS = 48
+RECEPCION_EDIT_HOURS = 24
 GASTO_EDIT_HOURS = 24  # Horas permitidas para editar un gasto (recepcion)
 
 def check_recepcion_time_limit(atencion: Atencion, user: User):

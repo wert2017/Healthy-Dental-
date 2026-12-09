@@ -345,7 +345,7 @@
                                     </svg>
                                     <div>
                                         <p class="text-sm font-semibold text-amber-700">Atención bloqueada para edición</p>
-                                        <p class="text-xs text-amber-600">Han pasado más de 48 horas desde la creación. Solo un administrador puede modificar esta atención.</p>
+                                        <p class="text-xs text-amber-600">Han pasado más de 24 horas desde la creación. Solo un administrador puede modificar esta atención.</p>
                                     </div>
                                 </div>
 
@@ -1067,7 +1067,7 @@
                     if (!atencion.value?.fecha) return false;
                     const created = new Date(atencion.value.fecha);
                     const hours = (Date.now() - created.getTime()) / (1000 * 60 * 60);
-                    return hours > 48;
+                    return hours > 24;
                 });
 
                 const totalPagado = computed(() => {
