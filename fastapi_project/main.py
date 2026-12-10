@@ -90,6 +90,8 @@ from deuna_router import router as deuna_router
 app.include_router(deuna_router)
 from tareas_router import router as tareas_router
 app.include_router(tareas_router)
+import google_contactos
+app.include_router(google_contactos.router)
 
 # --- AUTH SECURITY ---
 SECRET_KEY = "super_secret_key_change_this_in_production"
@@ -800,6 +802,10 @@ class PacienteAdmin(ModelView, model=Paciente):
 
     # We explicitly exclude 'atenciones' and 'fecha_creacion' from the form
 
+    async def after_model_change(self, data, model, is_created, request: Request):
+        # Crea / actualiza el contacto en la cuenta de Google del WhatsApp (en segundo plano)
+        google_contactos.programar_sync(model.id)
+
     async def on_model_change(self, data, model, is_created, request: Request):
         from sqlmodel import Session, select
         import uuid
@@ -1197,6 +1203,20 @@ class BitacoraLink(BaseView):
     def bitacora_link_page(self, request: Request):
         return RedirectResponse(url="/bitacora")
 
+class ContactosGoogleLink(BaseView):
+    name = "Contactos Google"
+    icon = "fa-brands fa-google"
+
+    def is_accessible(self, request: Request) -> bool:
+        return request.cookies.get("user_role") == "admin"
+
+    def is_visible(self, request: Request) -> bool:
+        return request.cookies.get("user_role") == "admin"
+
+    @expose("/contactos-google", methods=["GET"])
+    def contactos_google_page(self, request: Request):
+        return RedirectResponse(url="/google-contactos")
+
 class TransferenciasLink(BaseView):
     name = "Transferencias Deuna"
     icon = "fa-solid fa-building-columns"
@@ -1306,6 +1326,7 @@ admin.add_view(MovimientosLink)
 admin.add_view(CierresMesLink)
 admin.add_view(TransferenciasLink)
 admin.add_view(BitacoraLink)
+admin.add_view(ContactosGoogleLink)
 admin.add_view(RecetaAdmin)
 admin.add_view(CategoriaGastoAdmin)
 admin.add_view(SocioAdmin)
@@ -1826,6 +1847,7 @@ def update_paciente_detail(paciente_id: int, data: PacienteUpdateSchema, session
     session.add(paciente)
     session.commit()
     session.refresh(paciente)
+    google_contactos.programar_sync(paciente.id)  # crea/actualiza su contacto de Google (en segundo plano)
     doc_nombre = f"Dr. {paciente.doctor.nombres} {paciente.doctor.apellidos}".strip() if paciente.doctor else ""
 
     return {

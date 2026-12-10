@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Clínica HD - Contactos Google</title>
+    <link rel="icon" type="image/png" href="/static/favicon.png">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/axios/1.6.2/axios.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        [v-cloak] { display: none; }
+        body { font-family: 'Inter', system-ui, sans-serif; background: #f1f5f9; color: #0f172a; -webkit-font-smoothing: antialiased; }
+        .topbar { background: #fff; border-bottom: 1px solid #e2e8f0; position: sticky; top: 0; z-index: 40; }
+        .card { background: #fff; border: 1px solid #e2e8f0; border-radius: .75rem; box-shadow: 0 4px 6px -1px rgba(0,0,0,.05); }
+        .btn { display: inline-flex; align-items: center; gap: .4rem; padding: .45rem .8rem; border-radius: .5rem; font-size: .8125rem; font-weight: 600; border: 1px solid transparent; }
+        .btn:disabled { opacity: .5; cursor: not-allowed; }
+        .tabular { font-variant-numeric: tabular-nums; }
+        th { text-align: left; font-weight: 600; color: #475569; font-size: .75rem; text-transform: uppercase; letter-spacing: .02em; }
+        td, th { padding: .45rem .6rem; border-bottom: 1px solid #f1f5f9; font-size: .8125rem; }
+    </style>
+</head>
+<body class="min-h-screen">
+<div id="app" v-cloak>
+    <header class="topbar px-4 sm:px-8 py-3">
+        <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <img src="/static/favicon.png" alt="Logo" class="w-8 h-8 rounded-lg" onerror="this.style.display='none'">
+                <div>
+                    <div class="flex items-center gap-2">
+                        <span class="font-extrabold text-slate-800 text-base tracking-tight">CLÍNICA HD</span>
+                        <span class="bg-indigo-100 text-indigo-700 font-bold text-xs px-2 py-0.5 rounded-full border border-indigo-200">Administración</span>
+                    </div>
+                    <p class="text-xs text-slate-500">Contactos de Google para el WhatsApp de la clínica</p>
+                </div>
+            </div>
+            <div class="flex gap-2">
+                <a href="/recepcion" class="btn bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200"><i class="fa-solid fa-arrow-left"></i> Recepción</a>
+                <a href="/admin" class="btn bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200"><i class="fa-solid fa-gear"></i> Panel</a>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-6xl mx-auto px-4 sm:px-8 py-6 space-y-5">
+        <div v-if="accesoDenegado" class="card p-6 text-center text-slate-600">Solo el administrador puede ver esta página.</div>
+        <template v-else-if="estado">
+
+        <div v-if="aviso" :class="aviso.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-800'" class="border rounded-lg px-4 py-3 text-sm flex justify-between">
+            <span>{{ aviso.texto }}</span><button @click="aviso=null"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+
+        <!-- Falta configuración -->
+        <div v-if="!estado.configurado" class="card p-5 border-amber-300 bg-amber-50">
+            <h2 class="font-bold text-amber-900 mb-2"><i class="fa-solid fa-triangle-exclamation"></i> Falta la configuración de Google</h2>
+            <ol class="list-decimal ml-5 text-sm text-amber-900 space-y-1">
+                <li>En <b>console.cloud.google.com</b>: crear proyecto, habilitar <b>Google People API</b>, configurar la pantalla de consentimiento (Externo) y <b>publicarla</b>.</li>
+                <li>Crear credencial <b>ID de cliente OAuth → Aplicación web</b> con este URI de redireccionamiento:<br>
+                    <code class="bg-white px-2 py-0.5 rounded border select-all">{{ estado.redirect_uri }}</code></li>
+                <li>En Railway → Variables: <code>GOOGLE_CLIENT_ID</code> y <code>GOOGLE_CLIENT_SECRET</code>. Railway reinicia el sistema solo.</li>
+            </ol>
+        </div>
+
+        <!-- Cuentas por sede -->
+        <section class="grid md:grid-cols-2 gap-4">
+            <div v-for="s in estado.sucursales" :key="s.id" class="card p-5">
+                <div class="flex items-start justify-between gap-3">
+                    <div>
+                        <h3 class="font-bold text-slate-800">{{ s.nombre }}</h3>
+                        <p v-if="s.cuenta" class="text-sm text-emerald-700 mt-1"><i class="fa-solid fa-circle-check"></i> Conectada: <b>{{ s.cuenta.email || 'cuenta de Google' }}</b></p>
+                        <p v-else-if="s.usa_general" class="text-sm text-sky-700 mt-1"><i class="fa-solid fa-link"></i> Usa la cuenta general: <b>{{ estado.general.email }}</b></p>
+                        <p v-else class="text-sm text-slate-500 mt-1"><i class="fa-regular fa-circle"></i> Sin conectar</p>
+                        <p v-if="s.cuenta" class="text-xs text-slate-400 mt-0.5">por {{ s.cuenta.conectado_por }} · {{ fecha(s.cuenta.conectado_en) }}</p>
+                    </div>
+                    <i class="fa-brands fa-whatsapp text-3xl" :class="s.cuenta || s.usa_general ? 'text-emerald-500' : 'text-slate-300'"></i>
+                </div>
+                <div class="flex flex-wrap gap-2 mt-4">
+                    <button v-if="s.cuenta" class="btn bg-indigo-600 text-white hover:bg-indigo-700" @click="revisar(s.cuenta.id, s.nombre)" :disabled="cargando">
+                        <i class="fa-solid fa-magnifying-glass"></i> Revisar contactos</button>
+                    <button class="btn bg-white border-slate-300 text-slate-700 hover:bg-slate-50" @click="conectar(s.id)" :disabled="!estado.configurado">
+                        <i class="fa-brands fa-google"></i> {{ s.cuenta ? 'Reconectar' : 'Conectar ' + corto(s.nombre) }}</button>
+                    <button v-if="s.cuenta" class="btn bg-white border-rose-200 text-rose-600 hover:bg-rose-50" @click="desconectar(s.cuenta, s.nombre)">
+                        <i class="fa-solid fa-link-slash"></i> Desconectar</button>
+                </div>
+                <div v-if="s.cuenta && trabajo(s.cuenta.id)" class="mt-4 text-xs">
+                    <trabajo-barra :t="trabajo(s.cuenta.id)"></trabajo-barra>
+                </div>
+            </div>
+        </section>
+
+        <!-- Resultado de la revisión -->
+        <section v-if="ev" class="card p-5">
+            <div class="flex flex-wrap justify-between items-center gap-2 mb-4">
+                <h2 class="font-bold text-slate-800">Revisión: {{ evNombre }}</h2>
+                <span class="text-xs text-slate-500">Formato: <b>Nombres Apellidos HC</b> · ej. Angie Viviana Zambrano Alvarez HC-LA-2193</span>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 mb-5">
+                <div v-for="k in tarjetas" :key="k.key" class="rounded-lg border p-3 cursor-pointer" :class="[k.cls, tab===k.key ? 'ring-2 ring-indigo-400' : '']" @click="k.lista && (tab=k.key)">
+                    <div class="text-2xl font-extrabold tabular">{{ ev.resumen[k.key] }}</div>
+                    <div class="text-xs font-semibold leading-tight">{{ k.label }}</div>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap gap-2 mb-4 items-center">
+                <button class="btn bg-emerald-600 text-white hover:bg-emerald-700" :disabled="!ev.resumen.crear || ocupado" @click="aplicar(true, [])">
+                    <i class="fa-solid fa-user-plus"></i> Crear {{ ev.resumen.crear }} contactos</button>
+                <button class="btn bg-indigo-600 text-white hover:bg-indigo-700" :disabled="!seleccion.size || ocupado" @click="aplicar(false, [...seleccion])">
+                    <i class="fa-solid fa-pen"></i> Actualizar {{ seleccion.size }} nombres</button>
+                <span v-if="ocupado" class="text-xs text-amber-700"><i class="fa-solid fa-spinner fa-spin"></i> Hay una carga en curso…</span>
+            </div>
+
+            <div v-if="tab==='crear'">
+                <p class="text-xs text-slate-500 mb-2">Pacientes con celular que aún no están en los contactos. Se crean con la etiqueta «Pacientes Healthy Dental».</p>
+                <tabla :cols="['Contacto que se creará','Celular']" :filas="ev.crear.map(x=>[x.propuesto,x.telefono])"></tabla>
+            </div>
+            <div v-if="tab==='actualizar' || tab==='revisar'">
+                <p class="text-xs text-slate-500 mb-2" v-if="tab==='actualizar'">El número ya está guardado con un nombre incompleto o sin la historia clínica. Marcados para actualizar.</p>
+                <p class="text-xs text-rose-600 mb-2" v-else>El número está guardado con <b>otro nombre</b>: puede ser un familiar u otra persona. Revisa y marca solo los que correspondan.</p>
+                <div class="flex gap-2 mb-2">
+                    <button class="text-xs text-indigo-600 font-semibold" @click="marcar(lista, true)">Marcar todos</button>
+                    <button class="text-xs text-slate-500 font-semibold" @click="marcar(lista, false)">Desmarcar todos</button>
+                </div>
+                <div class="overflow-auto max-h-[28rem] border rounded-lg">
+                    <table class="w-full"><thead class="bg-slate-50 sticky top-0"><tr><th></th><th>Nombre actual en Google</th><th>Nombre nuevo</th><th>Celular</th><th>Motivo</th></tr></thead>
+                    <tbody><tr v-for="x in lista" :key="x.paciente_id" class="hover:bg-slate-50">
+                        <td><input type="checkbox" :checked="seleccion.has(x.paciente_id)" @change="toggle(x.paciente_id)"></td>
+                        <td class="text-slate-500">{{ x.actual }}</td><td class="font-semibold">{{ x.propuesto }}</td>
+                        <td class="tabular">{{ x.telefono }}</td><td class="text-xs">{{ MOTIVOS[x.motivo] }}</td></tr></tbody></table>
+                </div>
+            </div>
+            <div v-if="tab==='compartidos'">
+                <p class="text-xs text-slate-500 mb-2">Un número de WhatsApp solo puede tener un nombre. Estos no se tocan: decide en Google cómo guardarlos (ej. «Miriam Torres HC-LA-0468 / Dominica Pullutaxi HC-LA-0467»).</p>
+                <tabla :cols="['Celular','Pacientes con ese número','Contacto actual en Google']" :filas="ev.compartidos.map(x=>[x.telefono, x.pacientes.map(p=>p.nombre).join(' / '), x.contactos.join(' | ') || '—'])"></tabla>
+            </div>
+            <div v-if="tab==='repetidos'">
+                <p class="text-xs text-slate-500 mb-2">El mismo número está en varios contactos de Google. Conviene unirlos en contacts.google.com → «Combinar y corregir».</p>
+                <tabla :cols="['Celular','Contactos']" :filas="ev.repetidos.map(x=>[x.telefono, x.contactos.join(' | ')])"></tabla>
+            </div>
+            <div v-if="tab==='correctos'">
+                <tabla :cols="['Contacto','Celular']" :filas="ev.correctos.map(x=>[x.actual,x.telefono])"></tabla>
+            </div>
+        </section>
+
+        <!-- Pendientes de revisar -->
+        <section class="card p-5" v-if="estado.pendientes.length">
+            <h2 class="font-bold text-slate-800 mb-1">Pacientes que no se pudieron sincronizar</h2>
+            <p class="text-xs text-slate-500 mb-3">Al crear o editar un paciente el sistema guarda su contacto solo. Estos quedaron pendientes.</p>
+            <div class="overflow-auto max-h-96 border rounded-lg">
+                <table class="w-full"><thead class="bg-slate-50 sticky top-0"><tr><th>Paciente</th><th>Celular</th><th>Motivo</th><th>Fecha</th><th></th></tr></thead>
+                <tbody><tr v-for="p in estado.pendientes" :key="p.paciente_id">
+                    <td class="font-semibold">{{ p.paciente }}</td><td class="tabular">{{ p.telefono }}</td>
+                    <td :class="p.estado==='ERROR' ? 'text-rose-600' : 'text-amber-700'">{{ p.detalle }}</td>
+                    <td class="text-xs text-slate-500">{{ fecha(p.fecha) }}</td>
+                    <td><button class="text-xs text-indigo-600 font-semibold" @click="reintentar(p)">Reintentar</button></td></tr></tbody></table>
+            </div>
+        </section>
+        </template>
+        <div v-else class="text-center text-slate-500 py-10"><i class="fa-solid fa-spinner fa-spin"></i> Cargando…</div>
+    </main>
+</div>
+
+<script>
+const { createApp, ref, computed, onMounted } = Vue;
+const MOTIVOS = { FALTA_HC: 'Falta la historia clínica', INCOMPLETO: 'Nombre incompleto o distinto', OTRA_PERSONA: 'Posible otra persona' };
+
+const Tabla = {
+    props: ['cols', 'filas'],
+    template: `<div class="overflow-auto max-h-[28rem] border rounded-lg"><table class="w-full">
+        <thead class="bg-slate-50 sticky top-0"><tr><th v-for="c in cols">{{ c }}</th></tr></thead>
+        <tbody><tr v-for="(f,i) in filas.slice(0,1000)" :key="i" class="hover:bg-slate-50"><td v-for="v in f">{{ v }}</td></tr>
+        <tr v-if="!filas.length"><td :colspan="cols.length" class="text-center text-slate-400 py-6">Sin registros</td></tr></tbody></table></div>`
+};
+const TrabajoBarra = {
+    props: ['t'],
+    computed: {
+        hechos() { return this.t.creados + this.t.actualizados + this.t.errores; },
+        pct() { return this.t.total ? Math.round(this.hechos * 100 / this.t.total) : (this.t.estado === 'EN_CURSO' ? 3 : 100); }
+    },
+    template: `<div>
+        <div class="flex justify-between mb-1"><span class="font-semibold" :class="{'text-amber-700':t.estado==='EN_CURSO','text-emerald-700':t.estado==='TERMINADO','text-rose-600':t.estado==='ERROR'}">
+            {{ t.estado==='EN_CURSO' ? 'Carga en curso…' : t.estado==='TERMINADO' ? 'Última carga terminada' : 'La última carga falló' }}</span>
+            <span class="text-slate-500">{{ hechos }} / {{ t.total }}</span></div>
+        <div class="h-2 bg-slate-100 rounded"><div class="h-2 rounded" :class="t.estado==='ERROR'?'bg-rose-500':'bg-emerald-500'" :style="{width: pct+'%'}"></div></div>
+        <div class="text-slate-500 mt-1">Creados {{ t.creados }} · Actualizados {{ t.actualizados }} · Errores {{ t.errores }}</div>
+        <div v-if="t.mensaje" class="text-rose-600 mt-1">{{ t.mensaje }}</div></div>`
+};
+
+createApp({
+    components: { tabla: Tabla, 'trabajo-barra': TrabajoBarra },
+    setup() {
+        const token = localStorage.getItem('token');
+        if (!token) { window.location.href = '/static/login.html'; return {}; }
+        axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+
+        const estado = ref(null), ev = ref(null), evCuenta = ref(null), evNombre = ref('');
+        const tab = ref('crear'), seleccion = ref(new Set()), cargando = ref(false), accesoDenegado = ref(false), aviso = ref(null);
+        let timer = null;
+
+        const qs = new URLSearchParams(location.search);
+        if (qs.get('conectado')) aviso.value = { ok: true, texto: `Cuenta de Google conectada${qs.get('conectado') !== '1' ? ': ' + qs.get('conectado') : ''}. Ya puedes revisar los contactos.` };
+        if (qs.get('error')) aviso.value = { ok: false, texto: qs.get('error') };
+        if (qs.toString()) history.replaceState(null, '', '/google-contactos');
+
+        const err = e => e.response?.data?.detail || e.message;
+        const fecha = s => s ? new Date(s).toLocaleString('es-EC', { dateStyle: 'short', timeStyle: 'short' }) : '';
+        const corto = n => n.replace(/HEALTHY DENTAL/i, '').trim().toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+        const trabajo = id => estado.value?.trabajos?.[id];
+        const ocupado = computed(() => evCuenta.value && trabajo(evCuenta.value)?.estado === 'EN_CURSO');
+
+        const tarjetas = [
+            { key: 'pacientes', label: 'Pacientes activos', cls: 'bg-slate-50 border-slate-200 text-slate-700' },
+            { key: 'crear', label: 'Por crear', cls: 'bg-emerald-50 border-emerald-200 text-emerald-800', lista: true },
+            { key: 'actualizar', label: 'Nombre a completar', cls: 'bg-indigo-50 border-indigo-200 text-indigo-800', lista: true },
+            { key: 'revisar', label: 'Posible otra persona', cls: 'bg-rose-50 border-rose-200 text-rose-800', lista: true },
+            { key: 'compartidos', label: 'Números compartidos', cls: 'bg-amber-50 border-amber-200 text-amber-800', lista: true },
+            { key: 'correctos', label: 'Correctos', cls: 'bg-teal-50 border-teal-200 text-teal-800', lista: true },
+            { key: 'sin_celular', label: 'Pacientes sin celular válido', cls: 'bg-slate-50 border-slate-200 text-slate-600' },
+        ];
+        const lista = computed(() => ev.value ? ev.value[tab.value] || [] : []);
+
+        const cargar = async () => {
+            try { estado.value = (await axios.get('/api/google-contactos/estado')).data; }
+            catch (e) { if (e.response?.status === 403) accesoDenegado.value = true; else if (e.response?.status === 401) location.href = '/static/login.html'; }
+            const enCurso = Object.values(estado.value?.trabajos || {}).some(t => t && t.estado === 'EN_CURSO');
+            clearTimeout(timer);
+            if (enCurso) timer = setTimeout(cargar, 4000);
+        };
+
+        const conectar = async (sucursalId) => {
+            try { location.href = (await axios.get('/api/google-contactos/conectar', { params: { sucursal_id: sucursalId } })).data.url; }
+            catch (e) { Swal.fire('No se pudo conectar', err(e), 'error'); }
+        };
+        const desconectar = async (cuenta, nombre) => {
+            const r = await Swal.fire({ title: `¿Desconectar ${cuenta.email}?`, text: `El sistema dejará de guardar contactos de ${nombre}. Los contactos ya creados se quedan en Google.`, icon: 'warning', showCancelButton: true, confirmButtonText: 'Desconectar', cancelButtonText: 'Cancelar', confirmButtonColor: '#e11d48' });
+            if (!r.isConfirmed) return;
+            await axios.post(`/api/google-contactos/${cuenta.id}/desconectar`);
+            if (evCuenta.value === cuenta.id) ev.value = null;
+            cargar();
+        };
+        const revisar = async (cuentaId, nombre) => {
+            cargando.value = true;
+            Swal.fire({ title: 'Revisando contactos…', text: 'Leyendo los contactos de Google y comparando con los pacientes', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+            try {
+                ev.value = (await axios.post(`/api/google-contactos/${cuentaId}/evaluar`)).data;
+                evCuenta.value = cuentaId; evNombre.value = nombre;
+                seleccion.value = new Set(ev.value.actualizar.map(x => x.paciente_id));
+                tab.value = ev.value.resumen.crear ? 'crear' : 'actualizar';
+                Swal.close();
+            } catch (e) { Swal.fire('Error', err(e), 'error'); }
+            cargando.value = false;
+        };
+        const toggle = id => { const s = new Set(seleccion.value); s.has(id) ? s.delete(id) : s.add(id); seleccion.value = s; };
+        const marcar = (items, on) => { const s = new Set(seleccion.value); items.forEach(x => on ? s.add(x.paciente_id) : s.delete(x.paciente_id)); seleccion.value = s; };
+
+        const aplicar = async (crear, ids) => {
+            const texto = crear ? `Se crearán ${ev.value.resumen.crear} contactos en la cuenta de Google de ${evNombre.value}.`
+                                : `Se cambiará el nombre de ${ids.length} contactos en Google al formato «Nombres Apellidos HC».`;
+            const r = await Swal.fire({ title: '¿Continuar?', text: texto + ' Tarda unos minutos; puedes seguir trabajando.', icon: 'question', showCancelButton: true, confirmButtonText: 'Sí, hacerlo', cancelButtonText: 'Cancelar' });
+            if (!r.isConfirmed) return;
+            try {
+                await axios.post(`/api/google-contactos/${evCuenta.value}/aplicar`, { crear, actualizar_ids: ids });
+                ev.value = null;
+                Swal.fire({ icon: 'success', title: 'Carga iniciada', text: 'El avance se ve en la tarjeta de la sede. Al terminar, pulsa «Revisar contactos» de nuevo.', timer: 3500 });
+                cargar();
+            } catch (e) { Swal.fire('No se pudo iniciar', err(e), 'error'); }
+        };
+        const reintentar = async p => {
+            await axios.post(`/api/google-contactos/reintentar/${p.paciente_id}`);
+            Swal.fire({ icon: 'info', title: 'Reintentando', text: 'Actualiza la página en unos segundos.', timer: 2000, showConfirmButton: false });
+            setTimeout(cargar, 5000);
+        };
+
+        onMounted(cargar);
+        return { estado, ev, evNombre, tab, seleccion, cargando, accesoDenegado, aviso, tarjetas, lista, ocupado, MOTIVOS,
+                 fecha, corto, trabajo, conectar, desconectar, revisar, toggle, marcar, aplicar, reintentar };
+    }
+}).mount('#app');
+</script>
+<script src="/static/avisos.js" defer></script>
+</body>
+</html>

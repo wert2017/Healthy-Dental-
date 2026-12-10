@@ -690,3 +690,44 @@ class Notificacion(SQLModel, table=True):
     creado_en: datetime = Field(default_factory=datetime.now, index=True)
     leida_en: Optional[datetime] = None
     alertada: bool = Field(default=False)
+
+
+# --- Contactos de Google (cuenta del WhatsApp de la clínica) ---------------
+class GoogleContactosCuenta(SQLModel, table=True):
+    """Cuenta de Google conectada. sucursal_id = None -> sirve para las clínicas sin cuenta propia."""
+    __tablename__ = "google_contactos_cuenta"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    sucursal_id: Optional[int] = Field(default=None, foreign_key="sucursal.id")
+    email: str = Field(default="", max_length=255)
+    refresh_token: str
+    conectado_por: Optional[str] = Field(default=None, max_length=100)
+    conectado_en: datetime = Field(default_factory=datetime.now)
+    activo: bool = Field(default=True)
+
+
+class GooglePacienteContacto(SQLModel, table=True):
+    """Enlace paciente <-> contacto de Google y resultado de la última sincronización."""
+    __tablename__ = "google_paciente_contacto"
+    paciente_id: int = Field(foreign_key="paciente.id", primary_key=True)
+    cuenta_id: Optional[int] = Field(default=None, foreign_key="google_contactos_cuenta.id")
+    resource_name: Optional[str] = Field(default=None, max_length=100)  # people/c123...
+    nombre_guardado: Optional[str] = Field(default=None, max_length=255)
+    estado: str = Field(default="PENDIENTE", max_length=20)  # OK | OMITIDO | ERROR
+    detalle: Optional[str] = Field(default=None, max_length=500)
+    actualizado_en: datetime = Field(default_factory=datetime.now)
+
+
+class GoogleContactosTrabajo(SQLModel, table=True):
+    """Avance de una carga masiva (crear / actualizar contactos)."""
+    __tablename__ = "google_contactos_trabajo"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    cuenta_id: int = Field(foreign_key="google_contactos_cuenta.id")
+    estado: str = Field(default="EN_CURSO", max_length=20)  # EN_CURSO | TERMINADO | ERROR
+    total: int = 0
+    creados: int = 0
+    actualizados: int = 0
+    errores: int = 0
+    mensaje: Optional[str] = Field(default=None, max_length=2000)
+    iniciado_por: Optional[str] = Field(default=None, max_length=100)
+    iniciado_en: datetime = Field(default_factory=datetime.now)
+    terminado_en: Optional[datetime] = None

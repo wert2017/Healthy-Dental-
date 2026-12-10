@@ -28,11 +28,12 @@ from models import BitacoraAuditoria, User
 TABLA_BITACORA = BitacoraAuditoria.__table__
 
 # Tablas que no se registran (la propia bitácora y latidos automáticos del teléfono)
-TABLAS_EXCLUIDAS = {"bitacora_auditoria", "deuna_heartbeat", "notificacion"}
+TABLAS_EXCLUIDAS = {"bitacora_auditoria", "deuna_heartbeat", "notificacion",
+                    "google_paciente_contacto", "google_contactos_trabajo"}
 # Tablas de las que solo se registra la eliminación (su creación ya es un log en sí)
 TABLAS_SOLO_ELIMINAR = {"auditoriaatencion"}
 # Campos cuyo valor nunca se guarda
-CAMPOS_OCULTOS = {"hashed_password"}
+CAMPOS_OCULTOS = {"hashed_password", "refresh_token"}
 
 _actor: ContextVar[Optional[dict]] = ContextVar("bitacora_actor", default=None)
 
