@@ -230,7 +230,9 @@ def on_startup():
     # Create Default Admin User (If it doesn't exist)
     with Session(engine) as session:
         try:
-            user = session.exec(select(User).where(User.username == "admin")).first()
+            # Solo en una base nueva: si ya existe CUALQUIER administrador (aunque se haya
+            # renombrado el usuario "admin"), no se crea el usuario por defecto admin/admin.
+            user = session.exec(select(User).where(User.role == "admin")).first()
             if not user:
                 print("Creating default admin user...")
                 hashed = pwd_context.hash("admin")
