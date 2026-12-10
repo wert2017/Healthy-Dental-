@@ -114,7 +114,7 @@
                 <div class="p-3 border-b border-slate-200">
                     <select v-model="nuevoChat" @change="abrirChat(nuevoChat); nuevoChat = ''" class="inp text-xs">
                         <option value="">+ Escribir a…</option>
-                        <option v-for="u in equipo.filter(x => !x.soy_yo)" :key="u.id" :value="u.id">{{ u.nombre }}{{ u.sucursal ? ' · ' + u.sucursal : '' }}</option>
+                        <option v-for="u in equipo.filter(x => !x.soy_yo)" :key="u.id" :value="u.id">{{ u.nombre }}</option>
                     </select>
                 </div>
                 <div class="overflow-y-auto flex-1">
@@ -175,15 +175,27 @@
                     <label class="block text-xs font-semibold text-slate-500 mb-1">Detalle</label>
                     <textarea v-model="form.descripcion" rows="3" class="inp" placeholder="Instrucciones, datos necesarios…"></textarea>
                 </div>
-                <div v-if="!form.id || true">
-                    <label class="block text-xs font-semibold text-slate-500 mb-1">{{ form.id ? 'Agregar personas' : 'Para *' }}</label>
-                    <div class="border border-slate-200 rounded-lg p-2 max-h-44 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1">
-                        <label v-for="u in equipo" :key="u.id" class="flex items-center gap-2 text-sm px-2 py-1 rounded hover:bg-slate-50 cursor-pointer"
-                               :class="form.yaAsignados.includes(u.id) ? 'opacity-50' : ''">
-                            <input type="checkbox" :value="u.id" v-model="form.asignados" :disabled="form.yaAsignados.includes(u.id)">
-                            <span>{{ u.nombre }}<span v-if="u.soy_yo" class="text-slate-400"> (yo)</span></span>
-                            <span class="text-[10px] text-slate-400 ml-auto">{{ u.sucursal }}</span>
-                        </label>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-500 mb-1">{{ form.id ? 'Asignada a' : 'Para *' }}</label>
+                    <div class="flex gap-2">
+                        <select v-model="personaElegida" @change="agregarPersona" class="inp">
+                            <option value="">{{ disponibles.length ? 'Agregar persona…' : 'Ya están todos agregados' }}</option>
+                            <option v-for="u in disponibles" :key="u.id" :value="u.id">{{ u.nombre }}{{ u.soy_yo ? ' (yo)' : '' }}</option>
+                        </select>
+                        <button type="button" @click="agregarTodos" :disabled="!disponibles.length"
+                                class="shrink-0 px-3 rounded-lg text-xs font-semibold border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-700 disabled:opacity-40">
+                            <i class="fa-solid fa-users mr-1"></i>Todos
+                        </button>
+                    </div>
+                    <div v-if="form.yaAsignados.length || form.asignados.length" class="flex flex-wrap gap-1.5 mt-2">
+                        <span v-for="id in form.yaAsignados" :key="'ya' + id" class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                            {{ nombreDe(id) }}
+                        </span>
+                        <span v-for="id in form.asignados" :key="id" class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            {{ nombreDe(id) }}
+                            <button type="button" @click="quitarPersona(id)" class="text-indigo-400 hover:text-red-500" title="Quitar"><i class="fa-solid fa-xmark"></i></button>
+                        </span>
+                        <button v-if="form.asignados.length > 1" type="button" @click="form.asignados = []" class="text-xs text-slate-400 hover:text-red-500 ml-1">Quitar todos</button>
                     </div>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -340,6 +352,18 @@ createApp({
         const form = reactive({ abierto: false, id: null, titulo: '', descripcion: '', asignados: [], yaAsignados: [], prioridad: 'NORMAL', fecha_limite: '', recordatorio_min: 60, paciente: null });
         const busquedaPaciente = ref('');
         const resultadosPaciente = ref([]);
+        const personaElegida = ref('');
+        const disponibles = computed(() => equipo.value
+            .filter(u => !form.asignados.includes(u.id) && !form.yaAsignados.includes(u.id))
+            .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')));
+        const agregarPersona = () => {
+            const id = Number(personaElegida.value);
+            if (id && !form.asignados.includes(id)) form.asignados.push(id);
+            personaElegida.value = '';
+        };
+        // "Todos" = todo el equipo menos yo
+        const agregarTodos = () => { disponibles.value.filter(u => !u.soy_yo).forEach(u => form.asignados.push(u.id)); };
+        const quitarPersona = id => { form.asignados = form.asignados.filter(x => x !== id); };
 
         const error = e => Swal.fire('Error', e.response?.data?.detail || e.message, 'error');
 
@@ -509,6 +533,7 @@ createApp({
 
         return { role, miNombre, vista, filtroEstado, filtroPersona, tareas, tareasFiltradas, cargando, equipo, detalle, textoComentario, guardando,
                  conversaciones, chatCon, mensajes, textoMensaje, nuevoChat, chatBox, mensajesNoLeidos, form, busquedaPaciente, resultadosPaciente,
+                 personaElegida, disponibles, agregarPersona, agregarTodos, quitarPersona,
                  cargarTareas, cambiarVista, abrirDetalle, cerrarDetalle, cambiarEstado, rechazar, cancelarTarea, comentar,
                  abrirNueva, abrirEditar, buscarPaciente, elegirPaciente, guardarTarea, abrirChat, enviarMensaje, nombreDe,
                  fmtFecha, textoRecordatorio, etiquetaEstado, colorEstado, colorPrioridad };
