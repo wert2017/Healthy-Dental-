@@ -209,6 +209,16 @@ def _access_token(cuenta: GoogleContactosCuenta) -> str:
     return r["access_token"]
 
 
+def _claves_de(tels) -> set:
+    """Claves de los teléfonos de un contacto: el número tal como se guardó y el corregido por Google
+    (ej. +58 0424... lo guarda Google como +58 424...)."""
+    out = set()
+    for t in tels:
+        out.add(clave_telefono(t.get("value") or ""))
+        out.add(clave_telefono(t.get("canonicalForm") or ""))
+    return out - {None}
+
+
 def listar_contactos(token) -> list:
     out, page = [], None
     while True:
@@ -218,7 +228,7 @@ def listar_contactos(token) -> list:
         r = _http("GET", f"{PEOPLE}/people/me/connections?" + urllib.parse.urlencode(q), token)
         for x in r.get("connections", []) or []:
             tels = x.get("phoneNumbers") or []
-            claves = {clave_telefono(t.get("canonicalForm") or t.get("value") or "") for t in tels} - {None}
+            claves = _claves_de(tels)
             out.append({"rn": x["resourceName"], "etag": x.get("etag"),
                         "nombre": ((x.get("names") or [{}])[0]).get("displayName", ""),
                         "tels": [t.get("value", "") for t in tels], "claves": claves})
@@ -296,10 +306,16 @@ def evaluar(session: Session, cuenta: GoogleContactosCuenta, contactos: list) ->
     for c in contactos:
         for k in c["claves"]:
             cont_por_tel[k].append(c)
+    por_rn = {c["rn"]: c for c in contactos}
+    enlazados = {e.paciente_id: e.resource_name for e in session.exec(select(GooglePacienteContacto).where(
+        GooglePacienteContacto.resource_name.is_not(None))).all()}
 
     r = {"correctos": [], "actualizar": [], "revisar": [], "crear": [], "compartidos": [], "repetidos": []}
     for k, ps in por_tel.items():
-        cs = cont_por_tel.get(k, [])
+        cs = list(cont_por_tel.get(k, []))
+        rn_enlazado = enlazados.get(ps[0].id) if len(ps) == 1 else None
+        if rn_enlazado in por_rn and por_rn[rn_enlazado] not in cs:
+            cs.append(por_rn[rn_enlazado])  # su contacto ya existe aunque el número no coincida
         if len(cs) > 1:
             r["repetidos"].append({"telefono": telefono_local(k), "contactos": [c["nombre"] for c in cs]})
         if len(ps) > 1:
@@ -459,7 +475,7 @@ def _sincronizar_paciente(paciente_id: int):
                     per = None  # lo borraron en Google: se vuelve a buscar / crear
                 if per:
                     tels = per.get("phoneNumbers") or []
-                    claves = {clave_telefono(t.get("canonicalForm") or t.get("value") or "") for t in tels}
+                    claves = _claves_de(tels)
                     campos, body = ["names"], {"etag": per["etag"], "names": _nombres_body(p)}
                     if k not in claves:
                         nuevos = [] if len(tels) <= 1 else [{"value": t.get("value"), "type": t.get("type", "")} for t in tels]
