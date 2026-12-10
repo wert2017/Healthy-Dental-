@@ -1,5 +1,6 @@
 import os
 import json
+import re
 import time
 # Zona horaria Ecuador (Quito) — debe ir antes de cualquier import de datetime
 os.environ['TZ'] = 'America/Guayaquil'
@@ -671,6 +672,36 @@ class SafeDecimalField(DecimalField):
                     raise ValueError(self.gettext('Not a valid decimal value.')) from e
 
 # --- ADMIN VIEWS ---
+def _normalizar_celular(v):
+    """Limpia el celular: Ecuador queda como 09XXXXXXXX; extranjero como +<código><número>.
+    +593 9XXXXXXXX / 00593... se convierten al formato local 09XXXXXXXX."""
+    if not isinstance(v, str):
+        return v
+    v = v.strip()
+    internacional = v.startswith("+") or v.startswith("00")
+    d = re.sub(r"\D", "", v)
+    if internacional and d.startswith("00"):
+        d = d[2:]
+    if d.startswith("593") and len(d) == 12:
+        return "0" + d[3:]
+    if internacional:
+        return "+" + d
+    return d
+
+
+def _validar_celular(form, field):
+    v = field.data or ""
+    if v.startswith("+"):
+        if not re.fullmatch(r"\+[1-9]\d{7,14}", v):
+            raise wtforms.validators.ValidationError(
+                "Número extranjero inválido. Escríbelo con + y el código del país, ej: +1 305 555 1234")
+        return
+    if not re.fullmatch(r"09\d{8}", v):
+        raise wtforms.validators.ValidationError(
+            "Formato inválido. Celular de Ecuador: 10 dígitos que empiezan con 09, ej: 0991234567. "
+            "Si es extranjero, escríbelo con + y el código del país.")
+
+
 class PacienteAdmin(ModelView, model=Paciente):
     name = "Paciente"
     name_plural = "Pacientes"
@@ -735,7 +766,15 @@ class PacienteAdmin(ModelView, model=Paciente):
             "validators": [wtforms.validators.Optional()]
         },
         "telefono": {
-            "validators": [wtforms.validators.Optional()]
+            "label": "Celular (obligatorio)",
+            "description": "Formato Ecuador: 0999999999 (10 dígitos, empieza con 09). Si es extranjero, con + y código de país, ej: +1 305 555 1234",
+            "filters": [_normalizar_celular],
+            "validators": [
+                wtforms.validators.InputRequired(message="El celular es obligatorio."),
+                _validar_celular,
+                wtforms.validators.NoneOf(["0999999999", "0900000000"], message="Ingresa el celular real del paciente, no un número de relleno."),
+            ],
+            "render_kw": {"placeholder": "0999999999", "maxlength": "20", "inputmode": "tel", "required": True},
         },
         "ortodoncia_activa": {
             "label": "Paciente de Ortodoncia Activo",
