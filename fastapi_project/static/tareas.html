@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Clínica HD - Tareas y Mensajes</title>
+    <link rel="icon" type="image/png" href="/static/favicon.png">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/axios/1.6.2/axios.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        [v-cloak] { display: none; }
+        body { font-family: 'Inter', system-ui, sans-serif; background: #f1f5f9; color: #0f172a; -webkit-font-smoothing: antialiased; }
+        .topbar { background: #fff; border-bottom: 1px solid #e2e8f0; position: sticky; top: 0; z-index: 40; }
+        .card-shadow { box-shadow: 0 4px 6px -1px rgba(0,0,0,.05), 0 2px 4px -2px rgba(0,0,0,.05); }
+        .modal-backdrop { background: rgba(15,23,42,.65); backdrop-filter: blur(4px); }
+        .inp { border: 1px solid #cbd5e1; border-radius: .5rem; padding: .5rem .7rem; font-size: .875rem; background: #fff; width: 100%; }
+        .inp:focus { outline: 2px solid #c7d2fe; border-color: #6366f1; }
+        .tab { padding: .5rem .9rem; border-radius: .6rem; font-size: .8125rem; font-weight: 600; color: #475569; }
+        .tab.activa { background: #4f46e5; color: #fff; }
+        .chat-scroll { scroll-behavior: smooth; }
+    </style>
+</head>
+<body class="min-h-screen">
+<div id="app" v-cloak>
+
+    <header class="topbar px-4 sm:px-8 py-3 card-shadow">
+        <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <img src="/static/favicon.png" alt="Logo" class="w-8 h-8 rounded-lg" onerror="this.style.display='none'">
+                <div>
+                    <div class="flex items-center gap-2">
+                        <span class="font-extrabold text-slate-800 text-base tracking-tight">CLÍNICA HD</span>
+                        <span class="bg-indigo-100 text-indigo-700 font-bold text-xs px-2 py-0.5 rounded-full border border-indigo-200">Tareas y Mensajes</span>
+                    </div>
+                    <p class="text-xs text-slate-500">Requerimientos entre el equipo · {{ miNombre }}</p>
+                </div>
+            </div>
+            <div class="flex items-center flex-wrap gap-2">
+                <a :href="role === 'doctor' ? '/doctor/dashboard' : '/recepcion'" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300"><i class="fa-solid fa-arrow-left text-slate-500"></i> Volver</a>
+                <a href="/static/calendario.html" v-if="role !== 'doctor'" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300"><i class="fa-solid fa-calendar-days text-indigo-600"></i> Agenda</a>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto px-4 sm:px-8 py-6 space-y-4">
+
+        <!-- PESTAÑAS -->
+        <section class="bg-white rounded-2xl card-shadow border border-slate-200 p-3 flex flex-wrap items-center gap-2">
+            <button class="tab" :class="{activa: vista==='recibidas'}" @click="cambiarVista('recibidas')"><i class="fa-solid fa-inbox mr-1"></i> Recibidas</button>
+            <button class="tab" :class="{activa: vista==='enviadas'}" @click="cambiarVista('enviadas')"><i class="fa-solid fa-paper-plane mr-1"></i> Enviadas</button>
+            <button class="tab" :class="{activa: vista==='mensajes'}" @click="cambiarVista('mensajes')">
+                <i class="fa-solid fa-comments mr-1"></i> Mensajes
+                <span v-if="mensajesNoLeidos" class="ml-1 bg-red-500 text-white text-[11px] px-1.5 rounded-full">{{ mensajesNoLeidos }}</span>
+            </button>
+            <button v-if="role === 'admin'" class="tab" :class="{activa: vista==='todas'}" @click="cambiarVista('todas')"><i class="fa-solid fa-users mr-1"></i> Todas (equipo)</button>
+
+            <div class="flex-1"></div>
+            <template v-if="vista !== 'mensajes'">
+                <select v-model="filtroEstado" @change="cargarTareas" class="inp !w-auto !py-1.5 text-xs">
+                    <option value="abiertas">Pendientes / en proceso</option>
+                    <option value="cerradas">Completadas / rechazadas / canceladas</option>
+                    <option value="todas">Todas</option>
+                </select>
+                <select v-if="vista === 'todas'" v-model="filtroPersona" class="inp !w-auto !py-1.5 text-xs">
+                    <option value="">Todas las personas</option>
+                    <option v-for="u in equipo" :key="u.id" :value="u.id">{{ u.nombre }}</option>
+                </select>
+            </template>
+            <button @click="abrirNueva()" class="px-4 py-2 rounded-lg text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700"><i class="fa-solid fa-plus mr-1"></i> Nueva tarea</button>
+        </section>
+
+        <!-- LISTA DE TAREAS -->
+        <section v-if="vista !== 'mensajes'" class="space-y-2">
+            <div v-if="cargando" class="text-center text-slate-400 text-sm py-10"><i class="fa-solid fa-spinner fa-spin mr-1"></i> Cargando…</div>
+            <div v-else-if="tareasFiltradas.length === 0" class="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-400 text-sm">
+                <i class="fa-regular fa-circle-check text-3xl mb-2 block text-emerald-400"></i>
+                {{ vista === 'recibidas' && filtroEstado === 'abiertas' ? 'No tienes tareas pendientes.' : 'No hay tareas para mostrar.' }}
+            </div>
+            <div v-for="t in tareasFiltradas" :key="t.id" @click="abrirDetalle(t.id)"
+                 class="bg-white rounded-xl border card-shadow p-4 cursor-pointer hover:border-indigo-300 transition flex gap-4 items-start"
+                 :class="t.vencida ? 'border-red-300 bg-red-50/40' : 'border-slate-200'">
+                <div class="w-1.5 self-stretch rounded-full" :class="colorPrioridad(t.prioridad).barra"></div>
+                <div class="flex-1 min-w-0">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-bold text-slate-800">{{ t.titulo }}</span>
+                        <span v-if="t.prioridad !== 'NORMAL'" class="text-[11px] font-bold px-2 py-0.5 rounded-full border" :class="colorPrioridad(t.prioridad).chip">{{ t.prioridad === 'URGENTE' ? 'Urgente' : 'Alta' }}</span>
+                        <span v-if="t.vencida" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-red-600 text-white">Vencida</span>
+                    </div>
+                    <div class="text-xs text-slate-500 mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                        <span v-if="vista === 'recibidas'"><i class="fa-solid fa-user-tie mr-1"></i>De: <b class="text-slate-700">{{ t.creador?.nombre }}</b></span>
+                        <span v-else><i class="fa-solid fa-user mr-1"></i>Para: <b class="text-slate-700">{{ t.asignados.map(a => a.nombre).join(', ') }}</b></span>
+                        <span v-if="vista === 'todas'"><i class="fa-solid fa-user-tie mr-1"></i>De: {{ t.creador?.nombre }}</span>
+                        <span v-if="t.fecha_limite" :class="t.vencida ? 'text-red-600 font-semibold' : ''"><i class="fa-regular fa-clock mr-1"></i>Vence: {{ fmtFecha(t.fecha_limite) }}</span>
+                        <span v-if="t.paciente"><i class="fa-solid fa-hospital-user mr-1"></i>{{ t.paciente.nombre }}</span>
+                        <span v-if="t.comentarios"><i class="fa-regular fa-comment mr-1"></i>{{ t.comentarios }}</span>
+                    </div>
+                </div>
+                <div class="text-right shrink-0">
+                    <span class="text-xs font-bold px-2.5 py-1 rounded-full border" :class="colorEstado(vista === 'recibidas' ? (t.cancelada ? 'CANCELADA' : t.mi_estado) : t.estado)">
+                        {{ etiquetaEstado(vista === 'recibidas' ? (t.cancelada ? 'CANCELADA' : t.mi_estado) : t.estado) }}
+                    </span>
+                    <div class="text-[11px] text-slate-400 mt-1.5">{{ fmtFecha(t.creado_en) }}</div>
+                </div>
+            </div>
+        </section>
+
+        <!-- MENSAJES -->
+        <section v-else class="bg-white rounded-2xl card-shadow border border-slate-200 overflow-hidden grid grid-cols-1 md:grid-cols-3" style="min-height: 560px;">
+            <div class="border-r border-slate-200 flex flex-col">
+                <div class="p-3 border-b border-slate-200">
+                    <select v-model="nuevoChat" @change="abrirChat(nuevoChat); nuevoChat = ''" class="inp text-xs">
+                        <option value="">+ Escribir a…</option>
+                        <option v-for="u in equipo.filter(x => !x.soy_yo)" :key="u.id" :value="u.id">{{ u.nombre }}{{ u.sucursal ? ' · ' + u.sucursal : '' }}</option>
+                    </select>
+                </div>
+                <div class="overflow-y-auto flex-1">
+                    <div v-if="conversaciones.length === 0" class="p-6 text-center text-xs text-slate-400">Aún no tienes mensajes.</div>
+                    <div v-for="c in conversaciones" :key="c.usuario?.id" @click="abrirChat(c.usuario.id)"
+                         class="px-4 py-3 border-b border-slate-100 cursor-pointer hover:bg-slate-50"
+                         :class="chatCon === c.usuario?.id ? 'bg-indigo-50' : ''">
+                        <div class="flex items-center justify-between">
+                            <span class="font-semibold text-sm text-slate-800">{{ c.usuario?.nombre }}</span>
+                            <span v-if="c.no_leidos" class="bg-red-500 text-white text-[11px] font-bold px-1.5 rounded-full">{{ c.no_leidos }}</span>
+                        </div>
+                        <div class="text-xs text-slate-500 truncate">{{ c.mio ? 'Tú: ' : '' }}{{ c.ultimo }}</div>
+                        <div class="text-[10px] text-slate-400">{{ fmtFecha(c.fecha) }}</div>
+                    </div>
+                </div>
+            </div>
+            <div class="md:col-span-2 flex flex-col" style="height: 560px;">
+                <template v-if="chatCon">
+                    <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+                        <b class="text-sm">{{ nombreDe(chatCon) }}</b>
+                        <button @click="abrirNueva(chatCon)" class="text-xs font-semibold text-indigo-600 hover:underline"><i class="fa-solid fa-list-check mr-1"></i>Asignarle una tarea</button>
+                    </div>
+                    <div ref="chatBox" class="chat-scroll flex-1 overflow-y-auto p-4 space-y-2 bg-slate-50">
+                        <div v-if="mensajes.length === 0" class="text-center text-xs text-slate-400 py-6">Escribe el primer mensaje.</div>
+                        <div v-for="m in mensajes" :key="m.id" class="flex" :class="m.mio ? 'justify-end' : 'justify-start'">
+                            <div class="max-w-[75%] rounded-2xl px-3.5 py-2 text-sm shadow-sm"
+                                 :class="m.mio ? 'bg-indigo-600 text-white rounded-br-sm' : 'bg-white border border-slate-200 rounded-bl-sm'">
+                                <div class="whitespace-pre-wrap break-words">{{ m.texto }}</div>
+                                <div class="text-[10px] mt-1 text-right" :class="m.mio ? 'text-indigo-200' : 'text-slate-400'">
+                                    {{ fmtFecha(m.fecha) }}<span v-if="m.mio"> · {{ m.leido_en ? 'Visto' : 'Enviado' }}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <form @submit.prevent="enviarMensaje" class="p-3 border-t border-slate-200 flex gap-2">
+                        <textarea v-model="textoMensaje" @keydown.enter.exact.prevent="enviarMensaje" rows="1" class="inp resize-none" placeholder="Escribe un mensaje… (Enter para enviar, Shift+Enter nueva línea)"></textarea>
+                        <button class="px-4 rounded-lg text-white bg-indigo-600 hover:bg-indigo-700 text-sm font-bold" :disabled="!textoMensaje.trim()"><i class="fa-solid fa-paper-plane"></i></button>
+                    </form>
+                </template>
+                <div v-else class="flex-1 flex items-center justify-center text-sm text-slate-400">Selecciona una conversación o escribe a alguien del equipo.</div>
+            </div>
+        </section>
+    </main>
+
+    <!-- MODAL NUEVA / EDITAR TAREA -->
+    <div v-if="form.abierto" class="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" @click.self="form.abierto = false">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto">
+            <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                <b>{{ form.id ? 'Editar tarea' : 'Nueva tarea' }}</b>
+                <button @click="form.abierto = false" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+            </div>
+            <div class="p-5 space-y-4">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-500 mb-1">Título *</label>
+                    <input v-model="form.titulo" class="inp" maxlength="200" placeholder="Ej. Coordinar la cirugía de Juan Pérez con el Dr. Pedrito">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-500 mb-1">Detalle</label>
+                    <textarea v-model="form.descripcion" rows="3" class="inp" placeholder="Instrucciones, datos necesarios…"></textarea>
+                </div>
+                <div v-if="!form.id || true">
+                    <label class="block text-xs font-semibold text-slate-500 mb-1">{{ form.id ? 'Agregar personas' : 'Para *' }}</label>
+                    <div class="border border-slate-200 rounded-lg p-2 max-h-44 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1">
+                        <label v-for="u in equipo" :key="u.id" class="flex items-center gap-2 text-sm px-2 py-1 rounded hover:bg-slate-50 cursor-pointer"
+                               :class="form.yaAsignados.includes(u.id) ? 'opacity-50' : ''">
+                            <input type="checkbox" :value="u.id" v-model="form.asignados" :disabled="form.yaAsignados.includes(u.id)">
+                            <span>{{ u.nombre }}<span v-if="u.soy_yo" class="text-slate-400"> (yo)</span></span>
+                            <span class="text-[10px] text-slate-400 ml-auto">{{ u.sucursal }}</span>
+                        </label>
+                    </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-500 mb-1">Prioridad</label>
+                        <select v-model="form.prioridad" class="inp">
+                            <option value="NORMAL">Normal</option>
+                            <option value="ALTA">Alta</option>
+                            <option value="URGENTE">Urgente</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-500 mb-1">Fecha y hora límite</label>
+                        <input type="datetime-local" v-model="form.fecha_limite" class="inp">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-500 mb-1">Recordatorio</label>
+                        <select v-model.number="form.recordatorio_min" class="inp" :disabled="!form.fecha_limite">
+                            <option :value="0">Sin recordatorio</option>
+                            <option :value="15">15 min antes</option>
+                            <option :value="60">1 hora antes</option>
+                            <option :value="180">3 horas antes</option>
+                            <option :value="1440">1 día antes</option>
+                        </select>
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-500 mb-1">Paciente relacionado (opcional)</label>
+                    <div v-if="form.paciente" class="flex items-center gap-2 text-sm bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2">
+                        <i class="fa-solid fa-hospital-user text-indigo-600"></i> {{ form.paciente.nombre }}
+                        <button @click="form.paciente = null" class="ml-auto text-slate-400 hover:text-red-500"><i class="fa-solid fa-xmark"></i></button>
+                    </div>
+                    <div v-else class="relative">
+                        <input v-model="busquedaPaciente" @input="buscarPaciente" class="inp" placeholder="Buscar por nombre, cédula o historia clínica…">
+                        <div v-if="resultadosPaciente.length" class="absolute z-10 left-0 right-0 bg-white border border-slate-200 rounded-lg shadow-lg mt-1 max-h-52 overflow-y-auto">
+                            <div v-for="p in resultadosPaciente" :key="p.id" @click="elegirPaciente(p)" class="px-3 py-2 text-sm hover:bg-slate-50 cursor-pointer">
+                                {{ p.nombres }} {{ p.apellidos }} <span class="text-xs text-slate-400">· {{ p.historia_clinica }} · {{ p.sucursal_nombre || '' }}</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="px-5 py-4 border-t border-slate-200 flex justify-end gap-2">
+                <button @click="form.abierto = false" class="px-4 py-2 rounded-lg text-sm font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200">Cancelar</button>
+                <button @click="guardarTarea" :disabled="guardando" class="px-5 py-2 rounded-lg text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50">
+                    <i class="fa-solid fa-paper-plane mr-1"></i>{{ form.id ? 'Guardar cambios' : 'Enviar tarea' }}
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL DETALLE -->
+    <div v-if="detalle" class="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4" @click.self="cerrarDetalle">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col">
+            <div class="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
+                <div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <b class="text-lg">{{ detalle.titulo }}</b>
+                        <span v-if="detalle.prioridad !== 'NORMAL'" class="text-[11px] font-bold px-2 py-0.5 rounded-full border" :class="colorPrioridad(detalle.prioridad).chip">{{ detalle.prioridad === 'URGENTE' ? 'Urgente' : 'Alta' }}</span>
+                        <span class="text-xs font-bold px-2.5 py-0.5 rounded-full border" :class="colorEstado(detalle.estado)">{{ detalle.estado_label }}</span>
+                    </div>
+                    <div class="text-xs text-slate-500 mt-1">De <b>{{ detalle.creador?.nombre }}</b> · {{ fmtFecha(detalle.creado_en) }}</div>
+                </div>
+                <button @click="cerrarDetalle" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+            </div>
+            <div class="p-5 overflow-y-auto space-y-4 flex-1">
+                <div v-if="detalle.descripcion" class="text-sm text-slate-700 whitespace-pre-wrap bg-slate-50 border border-slate-200 rounded-lg p-3">{{ detalle.descripcion }}</div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                    <div v-if="detalle.fecha_limite" :class="detalle.vencida ? 'text-red-600 font-semibold' : ''">
+                        <i class="fa-regular fa-clock mr-1"></i>Vence: {{ fmtFecha(detalle.fecha_limite) }}
+                        <span v-if="detalle.recordatorio_min" class="text-xs text-slate-400 font-normal"> · recordatorio {{ textoRecordatorio(detalle.recordatorio_min) }}</span>
+                    </div>
+                    <div v-if="detalle.paciente">
+                        <i class="fa-solid fa-hospital-user mr-1"></i>{{ detalle.paciente.nombre }}
+                        <span class="text-xs text-slate-400">{{ detalle.paciente.historia_clinica }}{{ detalle.paciente.telefono ? ' · ' + detalle.paciente.telefono : '' }}</span>
+                    </div>
+                </div>
+                <div>
+                    <div class="text-xs font-semibold text-slate-500 mb-1">Asignada a</div>
+                    <div class="space-y-1">
+                        <div v-for="a in detalle.asignados" :key="a.id" class="flex flex-wrap items-center gap-2 text-sm">
+                            <b>{{ a.nombre }}</b>
+                            <span class="text-[11px] font-bold px-2 py-0.5 rounded-full border" :class="colorEstado(a.estado)">{{ a.estado_label }}</span>
+                            <span class="text-[11px] text-slate-400">{{ a.visto_en ? 'Visto ' + fmtFecha(a.visto_en) : 'Aún no la ha visto' }}</span>
+                            <span v-if="a.motivo" class="text-xs text-red-700 w-full">Motivo: {{ a.motivo }}</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Acciones -->
+                <div class="flex flex-wrap gap-2" v-if="!detalle.cancelada">
+                    <template v-if="detalle.mi_estado">
+                        <button v-if="detalle.mi_estado !== 'EN_PROCESO' && detalle.mi_estado !== 'COMPLETADA'" @click="cambiarEstado('EN_PROCESO')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-500 text-white hover:bg-amber-600"><i class="fa-solid fa-person-running mr-1"></i>En proceso</button>
+                        <button v-if="detalle.mi_estado !== 'COMPLETADA'" @click="cambiarEstado('COMPLETADA')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700"><i class="fa-solid fa-check mr-1"></i>Marcar completada</button>
+                        <button v-if="detalle.mi_estado !== 'RECHAZADA' && detalle.mi_estado !== 'COMPLETADA'" @click="rechazar" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-white border border-red-300 text-red-600 hover:bg-red-50"><i class="fa-solid fa-ban mr-1"></i>Rechazar</button>
+                        <button v-if="detalle.mi_estado === 'COMPLETADA' || detalle.mi_estado === 'RECHAZADA'" @click="cambiarEstado('EN_PROCESO')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 border border-slate-300 text-slate-600">Reabrir</button>
+                    </template>
+                    <template v-if="detalle.es_creador || role === 'admin'">
+                        <button @click="abrirEditar" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 border border-slate-300 text-slate-700"><i class="fa-solid fa-pen mr-1"></i>Editar</button>
+                        <button @click="cancelarTarea" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-300 text-slate-500 hover:text-red-600"><i class="fa-solid fa-trash mr-1"></i>Cancelar tarea</button>
+                    </template>
+                </div>
+                <div v-else class="text-sm text-slate-500 bg-slate-100 rounded-lg px-3 py-2">Esta tarea fue cancelada por quien la creó.</div>
+
+                <!-- Comentarios -->
+                <div>
+                    <div class="text-xs font-semibold text-slate-500 mb-2">Conversación de la tarea</div>
+                    <div class="space-y-2">
+                        <div v-if="detalle.lista_comentarios.length === 0" class="text-xs text-slate-400">Sin comentarios.</div>
+                        <div v-for="c in detalle.lista_comentarios" :key="c.id" class="rounded-lg px-3 py-2 text-sm" :class="c.mio ? 'bg-indigo-50 border border-indigo-100' : 'bg-slate-50 border border-slate-200'">
+                            <div class="text-xs text-slate-500 mb-0.5"><b class="text-slate-700">{{ c.usuario?.nombre }}</b> · {{ fmtFecha(c.creado_en) }}</div>
+                            <div class="whitespace-pre-wrap break-words">{{ c.texto }}</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <form @submit.prevent="comentar" class="p-3 border-t border-slate-200 flex gap-2">
+                <textarea v-model="textoComentario" @keydown.enter.exact.prevent="comentar" rows="1" class="inp resize-none" placeholder="Escribe un comentario o avance…"></textarea>
+                <button class="px-4 rounded-lg text-white bg-indigo-600 hover:bg-indigo-700 text-sm font-bold" :disabled="!textoComentario.trim()"><i class="fa-solid fa-paper-plane"></i></button>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+const { createApp, ref, reactive, computed, onMounted, nextTick } = Vue;
+
+createApp({
+    setup() {
+        const token = localStorage.getItem('token');
+        if (!token) { window.location.href = '/static/login.html'; return {}; }
+        axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+        const role = localStorage.getItem('role') || localStorage.getItem('user_role') || '';
+        const miNombre = localStorage.getItem('full_name') || localStorage.getItem('username') || '';
+
+        const params = new URLSearchParams(location.search);
+        const vista = ref(params.get('vista') === 'mensajes' || params.get('chat') ? 'mensajes' : 'recibidas');
+        const filtroEstado = ref('abiertas');
+        const filtroPersona = ref('');
+        const tareas = ref([]);
+        const cargando = ref(false);
+        const equipo = ref([]);
+        const detalle = ref(null);
+        const textoComentario = ref('');
+        const guardando = ref(false);
+
+        const conversaciones = ref([]);
+        const chatCon = ref(null);
+        const mensajes = ref([]);
+        const textoMensaje = ref('');
+        const nuevoChat = ref('');
+        const chatBox = ref(null);
+
+        const form = reactive({ abierto: false, id: null, titulo: '', descripcion: '', asignados: [], yaAsignados: [], prioridad: 'NORMAL', fecha_limite: '', recordatorio_min: 60, paciente: null });
+        const busquedaPaciente = ref('');
+        const resultadosPaciente = ref([]);
+
+        const error = e => Swal.fire('Error', e.response?.data?.detail || e.message, 'error');
+
+        const mensajesNoLeidos = computed(() => conversaciones.value.reduce((s, c) => s + (c.no_leidos || 0), 0));
+        const tareasFiltradas = computed(() => {
+            if (vista.value !== 'todas' || !filtroPersona.value) return tareas.value;
+            const id = Number(filtroPersona.value);
+            return tareas.value.filter(t => t.creador?.id === id || t.asignados.some(a => a.id === id));
+        });
+
+        const cargarEquipo = async () => { equipo.value = (await axios.get('/api/equipo')).data; };
+        const cargarTareas = async () => {
+            if (vista.value === 'mensajes') return;
+            cargando.value = true;
+            try { tareas.value = (await axios.get('/api/tareas', { params: { bandeja: vista.value, estado: filtroEstado.value } })).data; }
+            catch (e) { error(e); } finally { cargando.value = false; }
+        };
+        const cargarConversaciones = async () => {
+            try { conversaciones.value = (await axios.get('/api/mensajes/conversaciones')).data; } catch (e) { /* silencioso */ }
+        };
+
+        const cambiarVista = v => {
+            vista.value = v;
+            if (v === 'mensajes') cargarConversaciones(); else cargarTareas();
+        };
+
+        // ---- detalle
+        const abrirDetalle = async id => {
+            try {
+                detalle.value = (await axios.get(`/api/tareas/${id}`)).data;
+                textoComentario.value = '';
+                if (window.avisosHD) window.avisosHD.refrescar();
+            } catch (e) { error(e); }
+        };
+        const cerrarDetalle = () => { detalle.value = null; history.replaceState(null, '', '/tareas'); cargarTareas(); };
+        const refrescarDetalle = async () => { if (detalle.value) detalle.value = (await axios.get(`/api/tareas/${detalle.value.id}`)).data; };
+
+        const cambiarEstado = async (estado, motivo) => {
+            try { await axios.post(`/api/tareas/${detalle.value.id}/estado`, { estado, motivo }); await refrescarDetalle(); }
+            catch (e) { error(e); }
+        };
+        const rechazar = async () => {
+            const r = await Swal.fire({ title: 'Rechazar tarea', input: 'textarea', inputLabel: 'Motivo (lo verá quien te la asignó)', showCancelButton: true, confirmButtonText: 'Rechazar', cancelButtonText: 'Volver', inputValidator: v => !v?.trim() && 'Escribe el motivo' });
+            if (r.isConfirmed) cambiarEstado('RECHAZADA', r.value);
+        };
+        const cancelarTarea = async () => {
+            const r = await Swal.fire({ title: '¿Cancelar esta tarea?', text: 'Se avisará a las personas asignadas.', icon: 'warning', showCancelButton: true, confirmButtonText: 'Sí, cancelar', cancelButtonText: 'No' });
+            if (!r.isConfirmed) return;
+            try { await axios.post(`/api/tareas/${detalle.value.id}/cancelar`); await refrescarDetalle(); } catch (e) { error(e); }
+        };
+        const comentar = async () => {
+            const texto = textoComentario.value.trim();
+            if (!texto) return;
+            try { await axios.post(`/api/tareas/${detalle.value.id}/comentarios`, { texto }); textoComentario.value = ''; await refrescarDetalle(); }
+            catch (e) { error(e); }
+        };
+
+        // ---- crear / editar
+        const abrirNueva = (paraId) => {
+            Object.assign(form, { abierto: true, id: null, titulo: '', descripcion: '', asignados: paraId ? [Number(paraId)] : [], yaAsignados: [], prioridad: 'NORMAL', fecha_limite: '', recordatorio_min: 60, paciente: null });
+            busquedaPaciente.value = ''; resultadosPaciente.value = [];
+        };
+        const abrirEditar = () => {
+            const d = detalle.value;
+            Object.assign(form, { abierto: true, id: d.id, titulo: d.titulo, descripcion: d.descripcion || '', asignados: [], yaAsignados: d.asignados.map(a => a.id), prioridad: d.prioridad, fecha_limite: d.fecha_limite || '', recordatorio_min: d.recordatorio_min || 0, paciente: d.paciente });
+        };
+        let timerPac = null;
+        const buscarPaciente = () => {
+            clearTimeout(timerPac);
+            const q = busquedaPaciente.value.trim();
+            if (q.length < 2) { resultadosPaciente.value = []; return; }
+            timerPac = setTimeout(async () => {
+                try { resultadosPaciente.value = (await axios.get('/api/pacientes', { params: { q, sucursal_id: 'all' } })).data; } catch (e) { resultadosPaciente.value = []; }
+            }, 300);
+        };
+        const elegirPaciente = p => { form.paciente = { id: p.id, nombre: `${p.nombres} ${p.apellidos || ''}`.trim() }; resultadosPaciente.value = []; busquedaPaciente.value = ''; };
+
+        const guardarTarea = async () => {
+            if (!form.titulo.trim()) return Swal.fire('Falta el título', '', 'warning');
+            if (!form.id && form.asignados.length === 0) return Swal.fire('Elige a quién va dirigida', '', 'warning');
+            guardando.value = true;
+            const cuerpo = {
+                titulo: form.titulo, descripcion: form.descripcion, prioridad: form.prioridad,
+                fecha_limite: form.fecha_limite || null,
+                recordatorio_min: form.fecha_limite ? (form.recordatorio_min || 0) : 0,
+                paciente_id: form.paciente ? form.paciente.id : (form.id ? 0 : null),
+            };
+            try {
+                if (form.id) {
+                    if (cuerpo.fecha_limite === null) cuerpo.fecha_limite = '';
+                    await axios.put(`/api/tareas/${form.id}`, { ...cuerpo, agregar_asignados: form.asignados });
+                    form.abierto = false;
+                    await refrescarDetalle();
+                } else {
+                    await axios.post('/api/tareas', { ...cuerpo, asignados: form.asignados });
+                    form.abierto = false;
+                    Swal.fire({ icon: 'success', title: 'Tarea enviada', timer: 1500, showConfirmButton: false });
+                    if (vista.value !== 'enviadas') cambiarVista('enviadas'); else cargarTareas();
+                }
+            } catch (e) { error(e); } finally { guardando.value = false; }
+        };
+
+        // ---- mensajes
+        const abrirChat = async id => {
+            if (!id) return;
+            vista.value = 'mensajes';
+            chatCon.value = Number(id);
+            await cargarChat();
+            cargarConversaciones();
+            if (window.avisosHD) window.avisosHD.refrescar();
+        };
+        const cargarChat = async () => {
+            if (!chatCon.value) return;
+            try {
+                const nuevos = (await axios.get(`/api/mensajes/${chatCon.value}`)).data;
+                const cambio = nuevos.length !== mensajes.value.length || (nuevos.length && nuevos[nuevos.length - 1].id !== mensajes.value[mensajes.value.length - 1]?.id);
+                mensajes.value = nuevos;
+                if (cambio) { await nextTick(); if (chatBox.value) chatBox.value.scrollTop = chatBox.value.scrollHeight; }
+            } catch (e) { /* silencioso */ }
+        };
+        const enviarMensaje = async () => {
+            const texto = textoMensaje.value.trim();
+            if (!texto || !chatCon.value) return;
+            try { await axios.post('/api/mensajes', { para_id: chatCon.value, texto }); textoMensaje.value = ''; await cargarChat(); cargarConversaciones(); }
+            catch (e) { error(e); }
+        };
+        const nombreDe = id => (equipo.value.find(u => u.id === id) || {}).nombre || '';
+
+        // ---- formato
+        const fmtFecha = s => {
+            if (!s) return '';
+            const d = new Date(s);
+            return d.toLocaleDateString('es-EC', { weekday: 'short', day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit' });
+        };
+        const textoRecordatorio = m => ({ 15: '15 min antes', 60: '1 hora antes', 180: '3 horas antes', 1440: '1 día antes' }[m] || `${m} min antes`);
+        const etiquetaEstado = e => ({ PENDIENTE: 'Pendiente', EN_PROCESO: 'En proceso', COMPLETADA: 'Completada', RECHAZADA: 'Rechazada', CANCELADA: 'Cancelada' }[e] || e);
+        const colorEstado = e => ({
+            PENDIENTE: 'bg-slate-100 text-slate-700 border-slate-200', EN_PROCESO: 'bg-amber-50 text-amber-700 border-amber-200',
+            COMPLETADA: 'bg-emerald-50 text-emerald-700 border-emerald-200', RECHAZADA: 'bg-red-50 text-red-700 border-red-200',
+            CANCELADA: 'bg-slate-100 text-slate-400 border-slate-200 line-through'
+        }[e] || 'bg-slate-100 text-slate-600 border-slate-200');
+        const colorPrioridad = p => ({
+            URGENTE: { barra: 'bg-red-500', chip: 'bg-red-50 text-red-700 border-red-200' },
+            ALTA: { barra: 'bg-amber-400', chip: 'bg-amber-50 text-amber-700 border-amber-200' },
+        }[p] || { barra: 'bg-slate-200', chip: '' });
+
+        onMounted(async () => {
+            try { await cargarEquipo(); } catch (e) { if (e.response?.status === 401) { location.href = '/static/login.html'; return; } }
+            if (vista.value === 'mensajes') {
+                await cargarConversaciones();
+                if (params.get('chat')) abrirChat(params.get('chat'));
+            } else {
+                cargarTareas();
+            }
+            cargarConversaciones();
+            if (params.get('tarea')) abrirDetalle(params.get('tarea'));
+            if (params.get('nueva')) abrirNueva();
+
+            // Refresco cuando llegan avisos nuevos y cada 10 s en el chat abierto
+            window.addEventListener('avisos:nuevas', () => {
+                cargarConversaciones();
+                if (vista.value === 'mensajes') cargarChat(); else cargarTareas();
+                if (detalle.value) refrescarDetalle();
+            });
+            setInterval(() => { if (vista.value === 'mensajes' && chatCon.value && !document.hidden) cargarChat(); }, 10000);
+        });
+
+        return { role, miNombre, vista, filtroEstado, filtroPersona, tareas, tareasFiltradas, cargando, equipo, detalle, textoComentario, guardando,
+                 conversaciones, chatCon, mensajes, textoMensaje, nuevoChat, chatBox, mensajesNoLeidos, form, busquedaPaciente, resultadosPaciente,
+                 cargarTareas, cambiarVista, abrirDetalle, cerrarDetalle, cambiarEstado, rechazar, cancelarTarea, comentar,
+                 abrirNueva, abrirEditar, buscarPaciente, elegirPaciente, guardarTarea, abrirChat, enviarMensaje, nombreDe,
+                 fmtFecha, textoRecordatorio, etiquetaEstado, colorEstado, colorPrioridad };
+    }
+}).mount('#app');
+</script>
+<script src="/static/avisos.js" defer></script>
+</body>
+</html>

@@ -626,3 +626,65 @@ class BitacoraAuditoria(SQLModel, table=True):
     cambios: Optional[str] = Field(default=None)  # JSON
     ruta: Optional[str] = Field(default=None, max_length=255)
     ip: Optional[str] = Field(default=None, max_length=64)
+
+
+# --- TAREAS Y MENSAJES INTERNOS (requerimientos entre usuarios) ---
+
+class Tarea(SQLModel, table=True):
+    """Requerimiento que un usuario asigna a uno o varios usuarios (estilo tareas de Outlook)."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    titulo: str = Field(max_length=200)
+    descripcion: Optional[str] = Field(default=None)
+    creador_id: int = Field(foreign_key="user.id", index=True)
+    prioridad: str = Field(default="NORMAL", max_length=10)  # NORMAL | ALTA | URGENTE
+    fecha_limite: Optional[datetime] = Field(default=None, index=True)
+    recordatorio_min: Optional[int] = None  # minutos antes de la fecha límite
+    paciente_id: Optional[int] = Field(default=None, foreign_key="paciente.id")
+    sucursal_id: Optional[int] = Field(default=None, foreign_key="sucursal.id")
+    cancelada: bool = Field(default=False)
+    creado_en: datetime = Field(default_factory=datetime.now, index=True)
+    actualizado_en: datetime = Field(default_factory=datetime.now)
+
+
+class TareaAsignado(SQLModel, table=True):
+    """Estado de la tarea para cada persona asignada."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    tarea_id: int = Field(foreign_key="tarea.id", index=True)
+    usuario_id: int = Field(foreign_key="user.id", index=True)
+    estado: str = Field(default="PENDIENTE", max_length=15)  # PENDIENTE | EN_PROCESO | COMPLETADA | RECHAZADA
+    motivo: Optional[str] = Field(default=None, max_length=500)
+    visto_en: Optional[datetime] = None
+    actualizado_en: datetime = Field(default_factory=datetime.now)
+    recordatorio_notificado: bool = Field(default=False)
+    vencida_notificada: bool = Field(default=False)
+
+
+class TareaComentario(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    tarea_id: int = Field(foreign_key="tarea.id", index=True)
+    usuario_id: int = Field(foreign_key="user.id")
+    texto: str
+    creado_en: datetime = Field(default_factory=datetime.now)
+
+
+class MensajeInterno(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    de_id: int = Field(foreign_key="user.id", index=True)
+    para_id: int = Field(foreign_key="user.id", index=True)
+    texto: str
+    creado_en: datetime = Field(default_factory=datetime.now, index=True)
+    leido_en: Optional[datetime] = None
+
+
+class Notificacion(SQLModel, table=True):
+    """Aviso para la campana del usuario. 'alertada' = ya se mostró el aviso emergente."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    usuario_id: int = Field(foreign_key="user.id", index=True)
+    tipo: str = Field(max_length=25)  # TAREA_NUEVA | TAREA_COMENTARIO | TAREA_ESTADO | TAREA_RECORDATORIO | TAREA_VENCIDA | MENSAJE
+    titulo: str = Field(max_length=200)
+    texto: Optional[str] = Field(default=None, max_length=500)
+    tarea_id: Optional[int] = Field(default=None, foreign_key="tarea.id")
+    de_usuario_id: Optional[int] = Field(default=None, foreign_key="user.id")
+    creado_en: datetime = Field(default_factory=datetime.now, index=True)
+    leida_en: Optional[datetime] = None
+    alertada: bool = Field(default=False)

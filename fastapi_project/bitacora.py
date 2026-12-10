@@ -28,7 +28,7 @@ from models import BitacoraAuditoria, User
 TABLA_BITACORA = BitacoraAuditoria.__table__
 
 # Tablas que no se registran (la propia bitácora y latidos automáticos del teléfono)
-TABLAS_EXCLUIDAS = {"bitacora_auditoria", "deuna_heartbeat"}
+TABLAS_EXCLUIDAS = {"bitacora_auditoria", "deuna_heartbeat", "notificacion"}
 # Tablas de las que solo se registra la eliminación (su creación ya es un log en sí)
 TABLAS_SOLO_ELIMINAR = {"auditoriaatencion"}
 # Campos cuyo valor nunca se guarda
@@ -232,6 +232,11 @@ def _registrar_flush(session, flush_context):
                 continue
             dif = _diferencias(state)
             if not dif:
+                continue
+            # get_current_user copia en el usuario la clínica del token (cambio de sesión,
+            # no una edición real): no se registra como "modificó usuario".
+            if tabla == "user" and set(dif) == {"sucursal_id"} and \
+                    str(state.dict.get("username")) == str(actor.get("usuario")):
                 continue
             filas.append(_fila(actor, "MODIFICAR", tabla, _id_registro(state, state.dict), dif,
                                _valor(state.dict.get("sucursal_id"))))

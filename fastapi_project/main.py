@@ -87,6 +87,8 @@ from inventario_router import router as inventario_router
 app.include_router(inventario_router)
 from deuna_router import router as deuna_router
 app.include_router(deuna_router)
+from tareas_router import router as tareas_router
+app.include_router(tareas_router)
 
 # --- AUTH SECURITY ---
 SECRET_KEY = "super_secret_key_change_this_in_production"

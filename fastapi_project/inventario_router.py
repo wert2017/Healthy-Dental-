@@ -36,6 +36,8 @@ def _get_current_user_from_request(request: Request, session: Session) -> User:
         raise HTTPException(status_code=401, detail="Usuario no encontrado")
     if sucursal_id_token:
         user.sucursal_id = sucursal_id_token
+    import bitacora
+    bitacora.marcar_usuario(user)
     return user
 
 # --- SCHEMAS ---
