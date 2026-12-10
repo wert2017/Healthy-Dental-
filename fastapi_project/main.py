@@ -1,4 +1,5 @@
 import os
+import json
 import time
 # Zona horaria Ecuador (Quito) — debe ir antes de cualquier import de datetime
 os.environ['TZ'] = 'America/Guayaquil'
@@ -10,7 +11,8 @@ except AttributeError:
 from fastapi import FastAPI, Depends, HTTPException, Query, status, Request, Form, UploadFile, File
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from database import engine, create_db_and_tables, get_session
-from models import Paciente, Doctor, Sucursal, DoctorSucursal, Tratamiento, Atencion, AtencionDetalle, Pago, User, TratamientoEnCurso, Insumo, Receta, Proveedor, Bodega, Compra, DetalleCompra, InventarioBodega, InventarioDoctor, AuditoriaAtencion, Gasto, HistorialAbono, CategoriaGasto, Socio, SocioParticipacion, Cita, GoogleCalendarConfig, FotoPaciente, CertificadoMedico, CierreMes, ConfiguracionCierre
+from models import Paciente, Doctor, Sucursal, DoctorSucursal, Tratamiento, Atencion, AtencionDetalle, Pago, User, TratamientoEnCurso, Insumo, Receta, Proveedor, Bodega, Compra, DetalleCompra, InventarioBodega, InventarioDoctor, AuditoriaAtencion, Gasto, HistorialAbono, CategoriaGasto, Socio, SocioParticipacion, Cita, GoogleCalendarConfig, FotoPaciente, CertificadoMedico, CierreMes, ConfiguracionCierre, BitacoraAuditoria
+import bitacora  # registra los eventos de auditoría general (after_flush / SQL masivo)
 from cierres_service import is_periodo_cerrado, check_periodo_abierto, cerrar_periodo_manual, abrir_periodo_manual, aplicar_cierre_por_fecha, obtener_resumen_periodos
 from sqlalchemy import or_
 from sqlmodel import Field, Session, SQLModel, select, create_engine, Relationship
@@ -95,6 +97,9 @@ ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 # 24 Hours
 pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token", auto_error=False)
 
+# Bitácora general: identifica al usuario de cada petición (token en cabecera o cookie)
+app.add_middleware(bitacora.BitacoraMiddleware, secret_key=SECRET_KEY, algorithm=ALGORITHM)
+
 def verify_password(plain_password, hashed_password):
     return pwd_context.verify(plain_password, hashed_password)
 
@@ -138,7 +143,8 @@ async def get_current_user(request: Request, token: Optional[str] = Depends(oaut
     # This allows admins to have a 'sucursal_id' in memory during their session
     if sucursal_id_token:
         user.sucursal_id = sucursal_id_token
-        
+
+    bitacora.marcar_usuario(user)
     return user
 
 from sqlalchemy import text
@@ -256,6 +262,10 @@ async def login_for_access_token(
     input_username = form_data.username.strip()
     user = session.exec(select(User).where(User.username.ilike(input_username))).first()
     if not user or not verify_password(form_data.password, user.hashed_password):
+        bitacora.registrar_evento(session, "LOGIN_FALLIDO", {"usuario_ingresado": input_username[:100], "sucursal_id": sucursal_id},
+                                  usuario=input_username[:100], usuario_id=user.id if user else None, sucursal_id=sucursal_id,
+                                  tabla="user", registro_id=str(user.id) if user else None)
+        session.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
@@ -306,6 +316,11 @@ async def login_for_access_token(
         suc = session.get(Sucursal, final_sucursal_id)
         if suc:
             sucursal_nombre = suc.nombre
+
+    bitacora.registrar_evento(session, "LOGIN", {"rol": user.role, "sucursal": sucursal_nombre},
+                              usuario=user.username, usuario_id=user.id, sucursal_id=final_sucursal_id,
+                              tabla="user", registro_id=str(user.id))
+    session.commit()
 
     return {
         "access_token": access_token,
@@ -368,6 +383,73 @@ def gastos_page():
 @app.get("/transferencias", response_class=HTMLResponse)
 def transferencias_page():
     return FileResponse("static/transferencias.html")
+
+@app.get("/bitacora", response_class=HTMLResponse)
+def bitacora_page():
+    return FileResponse("static/bitacora.html")
+
+@app.get("/api/bitacora")
+def listar_bitacora(
+    usuario: Optional[str] = None,
+    desde: Optional[str] = None,
+    hasta: Optional[str] = None,
+    tabla: Optional[str] = None,
+    accion: Optional[str] = None,
+    registro_id: Optional[str] = None,
+    buscar: Optional[str] = None,
+    sucursal_id: Optional[int] = None,
+    page: int = 1,
+    page_size: int = 50,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """Bitácora general de auditoría (solo administrador)."""
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="Solo el administrador puede ver la bitácora")
+    page = max(1, page)
+    page_size = min(max(10, page_size), 200)
+
+    q = select(BitacoraAuditoria)
+    if usuario:
+        q = q.where(BitacoraAuditoria.usuario == usuario)
+    if desde:
+        q = q.where(BitacoraAuditoria.fecha >= datetime.strptime(desde, "%Y-%m-%d"))
+    if hasta:
+        q = q.where(BitacoraAuditoria.fecha < datetime.strptime(hasta, "%Y-%m-%d") + timedelta(days=1))
+    if tabla:
+        q = q.where(BitacoraAuditoria.tabla == tabla)
+    if accion:
+        q = q.where(BitacoraAuditoria.accion == accion)
+    if registro_id:
+        q = q.where(BitacoraAuditoria.registro_id == registro_id.strip())
+    if sucursal_id:
+        q = q.where(BitacoraAuditoria.sucursal_id == sucursal_id)
+    if buscar:
+        q = q.where(BitacoraAuditoria.cambios.ilike(f"%{buscar.strip()}%"))
+
+    total = session.exec(select(func.count()).select_from(q.subquery())).one()
+    filas = session.exec(
+        q.order_by(BitacoraAuditoria.fecha.desc(), BitacoraAuditoria.id.desc())
+         .offset((page - 1) * page_size).limit(page_size)
+    ).all()
+
+    usuarios = sorted(u for u in session.exec(select(BitacoraAuditoria.usuario).distinct()).all() if u)
+    tablas = sorted(t for t in session.exec(select(BitacoraAuditoria.tabla).distinct()).all() if t)
+
+    items = []
+    for f in filas:
+        try:
+            cambios = json.loads(f.cambios) if f.cambios else None
+        except Exception:
+            cambios = f.cambios
+        items.append({
+            "id": f.id, "fecha": f.fecha.isoformat(sep=" ", timespec="seconds") if f.fecha else None,
+            "usuario": f.usuario, "usuario_id": f.usuario_id, "sucursal_id": f.sucursal_id,
+            "accion": f.accion, "tabla": f.tabla, "registro_id": f.registro_id,
+            "cambios": cambios, "ruta": f.ruta, "ip": f.ip,
+        })
+    return {"total": total, "page": page, "page_size": page_size, "items": items,
+            "usuarios": usuarios, "tablas": tablas}
 
 @app.get("/cuadre", response_class=HTMLResponse)
 def cuadre_page():
@@ -1032,6 +1114,20 @@ class CierresMesLink(BaseView):
     def cierres_page(self, request: Request):
         return RedirectResponse(url="/static/cierres_mes.html")
 
+class BitacoraLink(BaseView):
+    name = "Bitácora de Auditoría"
+    icon = "fa-solid fa-clipboard-list"
+
+    def is_accessible(self, request: Request) -> bool:
+        return request.cookies.get("user_role") == "admin"
+
+    def is_visible(self, request: Request) -> bool:
+        return request.cookies.get("user_role") == "admin"
+
+    @expose("/bitacora", methods=["GET"])
+    def bitacora_link_page(self, request: Request):
+        return RedirectResponse(url="/bitacora")
+
 class TransferenciasLink(BaseView):
     name = "Transferencias Deuna"
     icon = "fa-solid fa-building-columns"
@@ -1140,6 +1236,7 @@ admin.add_view(UserAdmin)
 admin.add_view(MovimientosLink)
 admin.add_view(CierresMesLink)
 admin.add_view(TransferenciasLink)
+admin.add_view(BitacoraLink)
 admin.add_view(RecetaAdmin)
 admin.add_view(CategoriaGastoAdmin)
 admin.add_view(SocioAdmin)

@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Clínica HD - Bitácora de Auditoría</title>
+    <link rel="icon" type="image/png" href="/static/favicon.png">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/axios/1.6.2/axios.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        [v-cloak] { display: none; }
+        body { font-family: 'Inter', system-ui, sans-serif; background: #f1f5f9; color: #0f172a; -webkit-font-smoothing: antialiased; }
+        .topbar { background: #fff; border-bottom: 1px solid #e2e8f0; position: sticky; top: 0; z-index: 40; }
+        .card-shadow { box-shadow: 0 4px 6px -1px rgba(0,0,0,.05), 0 2px 4px -2px rgba(0,0,0,.05); }
+        .tabular { font-variant-numeric: tabular-nums; }
+        .inp { border: 1px solid #cbd5e1; border-radius: .5rem; padding: .375rem .625rem; font-size: .8125rem; background: #fff; }
+        .inp:focus { outline: 2px solid #c7d2fe; border-color: #6366f1; }
+    </style>
+</head>
+<body class="min-h-screen">
+<div id="app" v-cloak>
+
+    <header class="topbar px-4 sm:px-8 py-3 card-shadow">
+        <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <img src="/static/favicon.png" alt="Logo" class="w-8 h-8 rounded-lg" onerror="this.style.display='none'">
+                <div>
+                    <div class="flex items-center gap-2">
+                        <span class="font-extrabold text-slate-800 text-base tracking-tight">CLÍNICA HD</span>
+                        <span class="bg-indigo-100 text-indigo-700 font-bold text-xs px-2 py-0.5 rounded-full border border-indigo-200">Administración</span>
+                    </div>
+                    <p class="text-xs text-slate-500">Bitácora de auditoría: todo lo que hace cada usuario en el sistema</p>
+                </div>
+            </div>
+            <div class="flex items-center flex-wrap gap-2">
+                <a href="/recepcion" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300"><i class="fa-solid fa-arrow-left text-slate-500"></i> Recepción</a>
+                <a href="/gastos" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300"><i class="fa-solid fa-wallet text-emerald-600"></i> Gastos</a>
+                <a href="/admin" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300"><i class="fa-solid fa-sliders text-indigo-600"></i> Admin</a>
+                <button @click="logout" class="text-xs font-semibold text-red-600 hover:bg-red-50 px-2.5 py-1.5 rounded-lg" title="Cerrar sesión"><i class="fa-solid fa-right-from-bracket"></i></button>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto px-4 sm:px-8 py-6 space-y-5">
+
+        <div v-if="accesoDenegado" class="bg-red-50 border border-red-200 text-red-700 rounded-xl p-4 text-sm font-semibold">
+            <i class="fa-solid fa-ban mr-2"></i>Esta página es solo para administradores.
+        </div>
+
+        <template v-else>
+        <!-- FILTROS -->
+        <section class="bg-white rounded-2xl card-shadow border border-slate-200 p-4 flex flex-wrap items-end gap-3">
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 mb-1">Usuario</label>
+                <select v-model="f.usuario" class="inp min-w-[150px]" @change="buscarDesdeInicio">
+                    <option value="">Todos</option>
+                    <option v-for="u in usuarios" :key="u" :value="u">{{ u }}</option>
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 mb-1">Desde</label>
+                <input type="date" v-model="f.desde" class="inp" @change="buscarDesdeInicio">
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 mb-1">Hasta</label>
+                <input type="date" v-model="f.hasta" class="inp" @change="buscarDesdeInicio">
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 mb-1">Qué se tocó</label>
+                <select v-model="f.tabla" class="inp min-w-[170px]" @change="buscarDesdeInicio">
+                    <option value="">Todo</option>
+                    <option v-for="t in tablas" :key="t" :value="t">{{ nombreTabla(t) }}</option>
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 mb-1">Acción</label>
+                <select v-model="f.accion" class="inp" @change="buscarDesdeInicio">
+                    <option value="">Todas</option>
+                    <option v-for="(v, k) in ACCIONES" :key="k" :value="k">{{ v.label }}</option>
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 mb-1">N.º de registro</label>
+                <input v-model="f.registro_id" class="inp w-24" placeholder="Ej. 3170" @keyup.enter="buscarDesdeInicio">
+            </div>
+            <div class="flex-1 min-w-[160px]">
+                <label class="block text-xs font-semibold text-slate-500 mb-1">Buscar en el detalle</label>
+                <input v-model="f.buscar" class="inp w-full" placeholder="Ej. saldo_favor, JUGACHO, 35.00" @keyup.enter="buscarDesdeInicio">
+            </div>
+            <button @click="buscarDesdeInicio" class="px-4 py-2 rounded-lg text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700"><i class="fa-solid fa-magnifying-glass mr-1"></i> Buscar</button>
+            <button @click="limpiar" class="px-3 py-2 rounded-lg text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-300">Limpiar</button>
+        </section>
+
+        <!-- RESULTADOS -->
+        <section class="bg-white rounded-2xl card-shadow border border-slate-200 overflow-hidden">
+            <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between text-xs text-slate-500">
+                <span><b class="text-slate-700 tabular">{{ total }}</b> registros</span>
+                <span v-if="cargando"><i class="fa-solid fa-spinner fa-spin mr-1"></i>Cargando…</span>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm">
+                    <thead class="bg-slate-50 text-xs text-slate-500 uppercase tracking-wide">
+                        <tr>
+                            <th class="text-left px-4 py-2.5 font-semibold">Fecha</th>
+                            <th class="text-left px-4 py-2.5 font-semibold">Usuario</th>
+                            <th class="text-left px-4 py-2.5 font-semibold">Acción</th>
+                            <th class="text-left px-4 py-2.5 font-semibold">Registro</th>
+                            <th class="text-left px-4 py-2.5 font-semibold">Detalle</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-if="!cargando && items.length === 0">
+                            <td colspan="5" class="px-4 py-10 text-center text-slate-400">No hay registros con estos filtros.</td>
+                        </tr>
+                        <tr v-for="it in items" :key="it.id" class="border-t border-slate-100 align-top hover:bg-slate-50/60">
+                            <td class="px-4 py-2.5 whitespace-nowrap tabular text-slate-600">
+                                {{ fmtFecha(it.fecha) }}
+                                <div class="text-[11px] text-slate-400">{{ nombreSucursal(it.sucursal_id) }}</div>
+                            </td>
+                            <td class="px-4 py-2.5 whitespace-nowrap">
+                                <button class="font-semibold text-indigo-700 hover:underline" @click="filtrarUsuario(it.usuario)">{{ it.usuario || 'sistema' }}</button>
+                                <div class="text-[11px] text-slate-400" v-if="it.ip">IP {{ it.ip }}</div>
+                            </td>
+                            <td class="px-4 py-2.5 whitespace-nowrap">
+                                <span class="text-xs font-bold px-2 py-0.5 rounded-full border" :class="(ACCIONES[it.accion] || {}).cls || 'bg-slate-100 text-slate-700 border-slate-200'">
+                                    {{ (ACCIONES[it.accion] || {}).label || it.accion }}
+                                </span>
+                            </td>
+                            <td class="px-4 py-2.5 whitespace-nowrap">
+                                <div class="font-semibold text-slate-700">{{ nombreTabla(it.tabla) }}</div>
+                                <button v-if="it.registro_id" class="text-xs text-slate-500 hover:underline" @click="filtrarRegistro(it)">#{{ it.registro_id }}</button>
+                            </td>
+                            <td class="px-4 py-2.5 text-xs text-slate-700 min-w-[320px]">
+                                <!-- Modificación: antes -> después -->
+                                <template v-if="it.accion === 'MODIFICAR' && it.cambios">
+                                    <div v-for="(par, campo) in it.cambios" :key="campo" class="leading-5">
+                                        <span class="font-semibold text-slate-600">{{ campo }}:</span>
+                                        <span class="text-red-600 line-through decoration-red-300">{{ fmtVal(par[0]) }}</span>
+                                        <i class="fa-solid fa-arrow-right text-slate-400 mx-1 text-[10px]"></i>
+                                        <span class="text-emerald-700 font-semibold">{{ fmtVal(par[1]) }}</span>
+                                    </div>
+                                </template>
+                                <!-- SQL masivo -->
+                                <template v-else-if="it.accion === 'SQL' && it.cambios">
+                                    <code class="block whitespace-pre-wrap break-all bg-slate-50 border border-slate-200 rounded p-2 text-[11px]">{{ it.cambios.sql }}</code>
+                                </template>
+                                <!-- Crear / eliminar / login: todos los datos -->
+                                <template v-else-if="it.cambios">
+                                    <div class="flex flex-wrap gap-x-3 gap-y-0.5" :class="it.accion === 'ELIMINAR' ? 'text-red-800' : ''">
+                                        <span v-for="(v, k) in visibles(it)" :key="k"><span class="text-slate-500">{{ k }}:</span> {{ fmtVal(v) }}</span>
+                                    </div>
+                                    <button v-if="Object.keys(it.cambios).length > 8" class="text-[11px] text-indigo-600 hover:underline mt-1" @click="expandidos[it.id] = !expandidos[it.id]">
+                                        {{ expandidos[it.id] ? 'Ver menos' : 'Ver todo (' + Object.keys(it.cambios).length + ' campos)' }}
+                                    </button>
+                                </template>
+                                <div class="text-[10px] text-slate-400 mt-1" v-if="it.ruta">{{ it.ruta }}</div>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="px-4 py-3 border-t border-slate-200 flex items-center justify-between text-xs">
+                <span class="text-slate-500">Página {{ page }} de {{ paginas }}</span>
+                <div class="flex gap-2">
+                    <button :disabled="page <= 1" @click="irPagina(page - 1)" class="px-3 py-1.5 rounded-lg font-semibold border border-slate-300 bg-white disabled:opacity-40">Anterior</button>
+                    <button :disabled="page >= paginas" @click="irPagina(page + 1)" class="px-3 py-1.5 rounded-lg font-semibold border border-slate-300 bg-white disabled:opacity-40">Siguiente</button>
+                </div>
+            </div>
+        </section>
+        </template>
+    </main>
+</div>
+
+<script>
+const { createApp, ref, reactive, computed, onMounted } = Vue;
+
+const TABLAS = {
+    paciente: 'Paciente', atencion: 'Atención', atenciondetalle: 'Tratamiento de una atención', pago: 'Pago de atención',
+    historialabono: 'Abono / billetera', auditoriaatencion: 'Historial de atención', gasto: 'Gasto / ingreso',
+    cierremes: 'Cierre de mes', configuracioncierre: 'Configuración de cierre', user: 'Usuario', cita: 'Cita',
+    doctor: 'Doctor', doctorsucursal: 'Doctor por sucursal', tratamiento: 'Catálogo de tratamientos', sucursal: 'Sucursal',
+    socio: 'Socio', socioparticipacion: 'Participación de socio', categoriagasto: 'Categoría de gasto',
+    tratamientoencurso: 'Tratamiento en curso', fotopaciente: 'Foto de paciente', certificadomedico: 'Certificado médico',
+    pagos_deuna: 'Transferencia Deuna', conciliaciones_deuna: 'Conciliación Deuna', insumo: 'Insumo', receta: 'Receta',
+    proveedor: 'Proveedor', compra: 'Compra', detallecompra: 'Detalle de compra', bodega: 'Bodega',
+    inventariobodega: 'Stock de bodega', inventariodoctor: 'Stock de doctor', googlecalendarconfig: 'Google Calendar'
+};
+
+const ACCIONES = {
+    CREAR: { label: 'Creó', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+    MODIFICAR: { label: 'Modificó', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
+    ELIMINAR: { label: 'Eliminó', cls: 'bg-red-50 text-red-700 border-red-200' },
+    SQL: { label: 'Cambio masivo', cls: 'bg-purple-50 text-purple-700 border-purple-200' },
+    LOGIN: { label: 'Inició sesión', cls: 'bg-sky-50 text-sky-700 border-sky-200' },
+    LOGIN_FALLIDO: { label: 'Login fallido', cls: 'bg-rose-50 text-rose-700 border-rose-200' },
+};
+
+const isoLocal = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+createApp({
+    setup() {
+        const token = localStorage.getItem('token');
+        if (!token) { window.location.href = '/static/login.html'; return {}; }
+        axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+
+        const hoy = new Date();
+        const f = reactive({ usuario: '', desde: isoLocal(new Date(hoy.getFullYear(), hoy.getMonth(), 1)), hasta: isoLocal(hoy), tabla: '', accion: '', registro_id: '', buscar: '' });
+        const items = ref([]);
+        const total = ref(0);
+        const page = ref(1);
+        const pageSize = 50;
+        const usuarios = ref([]);
+        const tablas = ref([]);
+        const sucursales = ref([]);
+        const cargando = ref(false);
+        const accesoDenegado = ref(false);
+        const expandidos = reactive({});
+
+        const paginas = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
+
+        const cargar = async () => {
+            cargando.value = true;
+            try {
+                const params = { page: page.value, page_size: pageSize };
+                for (const k of Object.keys(f)) if (f[k]) params[k] = f[k];
+                const { data } = await axios.get('/api/bitacora', { params });
+                items.value = data.items;
+                total.value = data.total;
+                usuarios.value = data.usuarios;
+                tablas.value = data.tablas;
+            } catch (e) {
+                if (e.response?.status === 403) accesoDenegado.value = true;
+                else if (e.response?.status === 401) window.location.href = '/static/login.html';
+                else alert(e.response?.data?.detail || e.message);
+            } finally {
+                cargando.value = false;
+            }
+        };
+
+        const buscarDesdeInicio = () => { page.value = 1; cargar(); };
+        const irPagina = p => { page.value = p; cargar(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+        const limpiar = () => {
+            Object.assign(f, { usuario: '', tabla: '', accion: '', registro_id: '', buscar: '', desde: isoLocal(new Date(hoy.getFullYear(), hoy.getMonth(), 1)), hasta: isoLocal(hoy) });
+            buscarDesdeInicio();
+        };
+        const filtrarUsuario = u => { f.usuario = u || ''; buscarDesdeInicio(); };
+        const filtrarRegistro = it => { f.tabla = it.tabla || ''; f.registro_id = it.registro_id || ''; f.desde = ''; f.hasta = ''; buscarDesdeInicio(); };
+
+        const nombreTabla = t => t ? (TABLAS[t] || t) : '—';
+        const nombreSucursal = id => (sucursales.value.find(s => s.id === id) || {}).nombre || '';
+        const fmtFecha = s => {
+            if (!s) return '';
+            const d = new Date(s.replace(' ', 'T'));
+            return d.toLocaleString('es-EC', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        };
+        const fmtVal = v => v === null || v === undefined || v === '' ? '(vacío)' : (typeof v === 'boolean' ? (v ? 'sí' : 'no') : String(v));
+        const visibles = it => {
+            const entries = Object.entries(it.cambios || {}).filter(([, v]) => v !== null && v !== '');
+            return Object.fromEntries(expandidos[it.id] ? entries : entries.slice(0, 8));
+        };
+
+        const logout = () => {
+            localStorage.removeItem('token');
+            localStorage.removeItem('user_role');
+            document.cookie = 'access_token=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
+            document.cookie = 'user_role=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
+            window.location.href = '/static/login.html';
+        };
+
+        onMounted(async () => {
+            try { sucursales.value = (await axios.get('/api/public/sucursales')).data; } catch (e) { /* opcional */ }
+            cargar();
+        });
+
+        return { f, items, total, page, paginas, usuarios, tablas, cargando, accesoDenegado, expandidos, ACCIONES,
+                 buscarDesdeInicio, irPagina, limpiar, filtrarUsuario, filtrarRegistro, nombreTabla, nombreSucursal,
+                 fmtFecha, fmtVal, visibles, logout };
+    }
+}).mount('#app');
+</script>
+</body>
+</html>

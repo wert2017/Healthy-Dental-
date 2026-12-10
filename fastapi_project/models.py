@@ -608,3 +608,21 @@ class ConciliacionDeuna(SQLModel, table=True):
     monto: Decimal = Field(default=Decimal("0"), max_digits=10, decimal_places=2)
     creado_por: Optional[int] = Field(default=None, foreign_key="user.id")
     creado_en: datetime = Field(default_factory=datetime.now)
+
+
+class BitacoraAuditoria(SQLModel, table=True):
+    """Bitácora general: cada creación, modificación o eliminación de cualquier registro,
+    más inicios de sesión, con el usuario que la hizo. Se llena automáticamente (bitacora.py)."""
+    __tablename__ = "bitacora_auditoria"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    fecha: datetime = Field(default_factory=datetime.now, index=True)
+    usuario_id: Optional[int] = Field(default=None, index=True)
+    usuario: Optional[str] = Field(default=None, max_length=100, index=True)
+    sucursal_id: Optional[int] = Field(default=None, index=True)
+    accion: str = Field(max_length=20, index=True)  # CREAR | MODIFICAR | ELIMINAR | SQL | LOGIN | LOGIN_FALLIDO
+    tabla: Optional[str] = Field(default=None, max_length=60, index=True)
+    registro_id: Optional[str] = Field(default=None, max_length=60, index=True)
+    cambios: Optional[str] = Field(default=None)  # JSON
+    ruta: Optional[str] = Field(default=None, max_length=255)
+    ip: Optional[str] = Field(default=None, max_length=64)
