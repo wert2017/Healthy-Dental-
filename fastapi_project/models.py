@@ -129,7 +129,9 @@ class User(SQLModel, table=True):
     username: str = Field(index=True, unique=True)
     hashed_password: str
     role: str = Field(default="admin")
-    
+    # Usuario deshabilitado: no puede iniciar sesión ni usar el sistema; conserva su historial
+    activo: bool = Field(default=True)
+
     # Links for Roles
     doctor_id: Optional[int] = Field(default=None, foreign_key="doctor.id")
     sucursal_id: Optional[int] = Field(default=None, foreign_key="sucursal.id")

@@ -140,6 +140,8 @@ async def get_current_user(request: Request, token: Optional[str] = Depends(oaut
     user = session.exec(select(User).where(User.username == username)).first()
     if user is None:
         raise credentials_exception
+    if not getattr(user, "activo", True):
+        raise HTTPException(status_code=401, detail="Usuario deshabilitado")
     
     # CRITICAL: Overwrite the DB sucursal_id with the one from the Token
     # This allows admins to have a 'sucursal_id' in memory during their session
@@ -276,6 +278,13 @@ async def login_for_access_token(
             headers={"WWW-Authenticate": "Bearer"},
         )
     
+    if not getattr(user, "activo", True):
+        bitacora.registrar_evento(session, "LOGIN_FALLIDO", {"usuario_ingresado": input_username[:100], "motivo": "usuario deshabilitado"},
+                                  usuario=user.username, usuario_id=user.id, sucursal_id=sucursal_id,
+                                  tabla="user", registro_id=str(user.id))
+        session.commit()
+        raise HTTPException(status_code=403, detail="Tu usuario está deshabilitado. Comunícate con el administrador.")
+
     # Validate Sucursal selection if Provided
     final_sucursal_id = sucursal_id
     if user.role != "admin":
@@ -874,13 +883,17 @@ class UserAdmin(ModelView, model=User):
     can_edit = True
     can_delete = True
 
-    column_list = [User.username, User.role, User.sucursal, User.doctor]
-    form_columns = [User.username, User.hashed_password, User.role, User.sucursal, User.doctor]
+    column_list = [User.username, User.role, User.sucursal, User.doctor, User.activo]
+    form_columns = [User.username, User.hashed_password, User.role, User.sucursal, User.doctor, User.activo]
+    column_default_sort = [(User.activo, True), (User.username, False)]
 
-    column_labels = {"hashed_password": "Contraseña"}
+    column_labels = {"hashed_password": "Contraseña", "activo": "Activo (puede ingresar)", "username": "Usuario",
+                     "role": "Rol", "sucursal": "Clínica", "doctor": "Doctor"}
     form_overrides = {"hashed_password": wtforms.PasswordField, "role": SelectField}
     form_args = {
-        "hashed_password": {"label": "Contraseña (dejar en blanco para no cambiar)"},
+        "hashed_password": {"label": "Contraseña (dejar en blanco para no cambiar)",
+                            "validators": [wtforms.validators.Optional()],
+                            "render_kw": {"required": False, "autocomplete": "new-password"}},
         "role": {
             "label": "Rol",
             "choices": [("admin", "Admin"), ("recepcion", "Recepción"), ("doctor", "Doctor")],
@@ -895,7 +908,20 @@ class UserAdmin(ModelView, model=User):
         return request.cookies.get("user_role") == "admin"
 
     async def on_model_change(self, data, model, is_created, request: Request):
+        # No permitir que un administrador se deshabilite a sí mismo ni dejar el sistema sin administradores activos
+        if not is_created and "activo" in data and not data.get("activo") and getattr(model, "activo", True):
+            actor = bitacora.actor_actual().get("usuario")
+            if actor and actor.lower() == (model.username or "").lower():
+                raise ValueError("No puedes deshabilitar tu propio usuario.")
+            if model.role == "admin":
+                with Session(engine) as s:
+                    otros = s.exec(select(func.count()).select_from(User).where(
+                        User.role == "admin", User.activo == True, User.id != model.id)).one()  # noqa: E712
+                if not otros:
+                    raise ValueError("Debe quedar al menos un administrador activo.")
         pw = data.get("hashed_password", "")
+        if is_created and not pw:
+            raise ValueError("Escribe una contraseña para el usuario nuevo.")
         if pw:
             data["hashed_password"] = pwd_context.hash(pw)
         elif not is_created:
@@ -1408,7 +1434,7 @@ def verificar_periodo_cerrado_endpoint(
 @app.get("/api/usuarios")
 def list_usuarios(session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     """Returns a list of active users to be used in dropdowns (e.g. Responsable de Gasto)"""
-    usuarios = session.exec(select(User).order_by(User.username.asc())).all()
+    usuarios = session.exec(select(User).where(User.activo == True).order_by(User.username.asc())).all()  # noqa: E712
     # Return minimal data for security
     return [{"id": u.id, "username": u.username} for u in usuarios]
 

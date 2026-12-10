@@ -34,6 +34,8 @@ def _get_current_user_from_request(request: Request, session: Session) -> User:
     user = session.exec(select(User).where(User.username == username)).first()
     if not user:
         raise HTTPException(status_code=401, detail="Usuario no encontrado")
+    if not getattr(user, "activo", True):
+        raise HTTPException(status_code=401, detail="Usuario deshabilitado")
     if sucursal_id_token:
         user.sucursal_id = sucursal_id_token
     import bitacora

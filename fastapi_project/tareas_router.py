@@ -52,7 +52,8 @@ def _mapa_usuarios(session: Session) -> dict:
         if u.doctor_id and u.doctor_id in docs:
             d = docs[u.doctor_id]
             nombre = f"Dr(a). {d.nombres} {d.apellidos or ''}".strip()
-        out[u.id] = {"id": u.id, "username": u.username, "nombre": nombre, "role": u.role, "sucursal_id": u.sucursal_id}
+        out[u.id] = {"id": u.id, "username": u.username, "nombre": nombre, "role": u.role, "sucursal_id": u.sucursal_id,
+                     "activo": bool(getattr(u, "activo", True))}
     return out
 
 
@@ -154,6 +155,8 @@ def listar_equipo(session: Session = Depends(get_session), user: User = Depends(
     sucursales = {s.id: s.nombre for s in session.exec(select(Sucursal)).all()}
     out = []
     for u in _mapa_usuarios(session).values():
+        if not u["activo"]:
+            continue  # deshabilitados no aparecen para asignar tareas ni escribir
         out.append({**u, "sucursal": sucursales.get(u["sucursal_id"], ""), "soy_yo": u["id"] == user.id})
     return sorted(out, key=lambda x: (x["soy_yo"], x["nombre"].lower()))
 
@@ -177,9 +180,9 @@ def crear_tarea(data: TareaIn, session: Session = Depends(get_session), user: Us
     ids = sorted(set(data.asignados))
     if not ids:
         raise HTTPException(status_code=400, detail="Asigna la tarea al menos a una persona")
-    existentes = session.exec(select(User.id).where(User.id.in_(ids))).all()
+    existentes = session.exec(select(User.id).where(User.id.in_(ids), User.activo == True)).all()  # noqa: E712
     if len(existentes) != len(ids):
-        raise HTTPException(status_code=400, detail="Alguna persona seleccionada no existe")
+        raise HTTPException(status_code=400, detail="Alguna persona seleccionada no existe o está deshabilitada")
     if data.prioridad not in PRIORIDADES:
         raise HTTPException(status_code=400, detail="Prioridad inválida")
     if data.paciente_id and not session.get(Paciente, data.paciente_id):
@@ -326,7 +329,8 @@ def editar_tarea(tarea_id: int, data: TareaEdit, session: Session = Depends(get_
                        tarea_id=tarea.id, de_usuario_id=user.id)
     ya = {a.usuario_id for a in asignados}
     for uid in set(data.agregar_asignados) - ya:
-        if not session.get(User, uid):
+        nuevo = session.get(User, uid)
+        if not nuevo or not getattr(nuevo, "activo", True):
             continue
         session.add(TareaAsignado(tarea_id=tarea.id, usuario_id=uid))
         if uid != user.id:
@@ -427,8 +431,11 @@ def enviar_mensaje(data: MensajeIn, session: Session = Depends(get_session), use
         raise HTTPException(status_code=400, detail="Escribe un mensaje")
     if data.para_id == user.id:
         raise HTTPException(status_code=400, detail="No puedes enviarte un mensaje a ti mismo")
-    if not session.get(User, data.para_id):
+    destino = session.get(User, data.para_id)
+    if not destino:
         raise HTTPException(status_code=404, detail="Usuario no encontrado")
+    if not getattr(destino, "activo", True):
+        raise HTTPException(status_code=400, detail="Ese usuario está deshabilitado")
     m = MensajeInterno(de_id=user.id, para_id=data.para_id, texto=texto[:4000])
     session.add(m)
     _notificar(session, data.para_id, "MENSAJE", f"Mensaje de {_nombre(user, session)}", texto[:300],
@@ -448,7 +455,7 @@ def enviar_mensaje_a_todos(data: MensajeTodosIn, session: Session = Depends(get_
     texto = (data.texto or "").strip()
     if not texto:
         raise HTTPException(status_code=400, detail="Escribe un mensaje")
-    destinatarios = session.exec(select(User.id).where(User.id != user.id)).all()
+    destinatarios = session.exec(select(User.id).where(User.id != user.id, User.activo == True)).all()  # noqa: E712
     remitente = _nombre(user, session)
     for uid in destinatarios:
         session.add(MensajeInterno(de_id=user.id, para_id=uid, texto=texto[:4000]))
