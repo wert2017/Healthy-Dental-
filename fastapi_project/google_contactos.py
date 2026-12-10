@@ -142,8 +142,21 @@ def parecido(nombre_actual: str, p: Paciente) -> int:
     return round(100 * max(difflib.SequenceMatcher(None, a, base).ratio(), cubiertas))
 
 
+_VARIAS_RE = re.compile(r"\s(y|e)\s|&|/|\+", re.I)
+_TITULOS = {"sr", "sra", "srta", "dr", "dra", "don", "dona", "lic", "lcda", "lcdo", "ing", "ab", "abg"}
+
+
+def _tiene_nombre_de_pila(a_sin: str, p: Paciente) -> bool:
+    """¿Aparece en el contacto alguno de los nombres de pila del paciente? (admite errores de tipeo)"""
+    pila = [x for x in comparable(p.nombres).split() if len(x) > 2]
+    if not pila:
+        return True
+    palabras = [x for x in a_sin.split() if x not in _TITULOS]
+    return any(difflib.SequenceMatcher(None, w, n).ratio() >= 0.75 for w in palabras for n in pila)
+
+
 def comparar(nombre_actual: str, p: Paciente) -> str:
-    """OK | FALTA_HC | INCOMPLETO | OTRA_PERSONA"""
+    """OK | FALTA_HC | INCOMPLETO | VARIAS_PERSONAS | OTRA_PERSONA"""
     nombres, apellido, completo = contacto_de(p)
     a = comparable(nombre_actual)
     if a == comparable(completo):
@@ -151,9 +164,12 @@ def comparar(nombre_actual: str, p: Paciente) -> str:
     base = comparable(f"{nombres} {nombre_propio(p.apellidos or '')}")
     if a == base:
         return "FALTA_HC"
+    if _VARIAS_RE.search(nombre_actual or ""):
+        return "VARIAS_PERSONAS"  # "Caleb Vega y Ariel Vega": reemplazarlo borraría al otro familiar
     a_sin = _sin_hc(a)
-    if a_sin and (set(a_sin.split()) <= set(base.split())
-                  or difflib.SequenceMatcher(None, a_sin, base).ratio() >= 0.6):
+    if not a_sin or not _tiene_nombre_de_pila(a_sin, p):
+        return "OTRA_PERSONA"     # "Angel Simaluiza" para "Edwin Simaluiza": probablemente un familiar
+    if set(a_sin.split()) <= set(base.split()) or difflib.SequenceMatcher(None, a_sin, base).ratio() >= 0.6:
         return "INCOMPLETO"
     return "OTRA_PERSONA"
 
@@ -343,7 +359,7 @@ def evaluar(session: Session, cuenta: GoogleContactosCuenta, contactos: list) ->
         if not cs:
             r["crear"].append({"paciente_id": p.id, "propuesto": completo, "telefono": telefono_local(k)})
             continue
-        orden = {"OK": 0, "FALTA_HC": 1, "INCOMPLETO": 2, "OTRA_PERSONA": 3}
+        orden = {"OK": 0, "FALTA_HC": 1, "INCOMPLETO": 2, "VARIAS_PERSONAS": 3, "OTRA_PERSONA": 4}
         mejor = min(cs, key=lambda c: orden[comparar(c["nombre"], p)])
         motivo = comparar(mejor["nombre"], p)
         item = {"paciente_id": p.id, "actual": mejor["nombre"], "propuesto": completo,
@@ -354,7 +370,7 @@ def evaluar(session: Session, cuenta: GoogleContactosCuenta, contactos: list) ->
             enlace = session.get(GooglePacienteContacto, p.id)
             if not enlace or enlace.resource_name != mejor["rn"] or enlace.estado != "OK":
                 _guardar_enlace(session, p.id, cuenta.id, "OK", "Contacto correcto", mejor["rn"], completo)
-        elif motivo == "OTRA_PERSONA":
+        elif motivo in ("OTRA_PERSONA", "VARIAS_PERSONAS"):
             r["revisar"].append(item)
         else:
             r["actualizar"].append(item)
@@ -520,10 +536,10 @@ def _sincronizar_paciente(paciente_id: int):
             # 3) ya existe un contacto con ese número -> enlazar / completar el nombre
             existentes = [c for c in listar_contactos(token) if k in c["claves"]]
             if existentes:
-                orden = {"OK": 0, "FALTA_HC": 1, "INCOMPLETO": 2, "OTRA_PERSONA": 3}
+                orden = {"OK": 0, "FALTA_HC": 1, "INCOMPLETO": 2, "VARIAS_PERSONAS": 3, "OTRA_PERSONA": 4}
                 mejor = min(existentes, key=lambda c: orden[comparar(c["nombre"], p)])
                 motivo = comparar(mejor["nombre"], p)
-                if motivo == "OTRA_PERSONA":
+                if motivo in ("OTRA_PERSONA", "VARIAS_PERSONAS"):
                     _guardar_enlace(s, p.id, cuenta.id, "OMITIDO",
                                     f"El número ya está guardado como '{mejor['nombre']}' (revisar)")
                     return

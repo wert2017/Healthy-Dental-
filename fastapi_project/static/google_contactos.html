@@ -117,7 +117,7 @@
             </div>
             <div v-if="tab==='actualizar' || tab==='revisar'">
                 <p class="text-xs text-slate-500 mb-2" v-if="tab==='actualizar'">El número ya está guardado con un nombre incompleto o sin la historia clínica. Marcados para actualizar.</p>
-                <p class="text-xs text-rose-600 mb-2" v-else>El número está guardado con <b>otro nombre</b>: puede ser un familiar u otra persona. Revisa y marca solo los que correspondan.</p>
+                <p class="text-xs text-rose-600 mb-2" v-else>El número está guardado con <b>otro nombre</b> (un familiar u otra persona) o con <b>dos personas</b> («Caleb Vega y Ariel Vega»). Vienen sin marcar: si se actualizan, el contacto queda solo con el nombre del paciente.</p>
                 <div class="flex flex-wrap items-end gap-3 mb-3 p-3 bg-slate-50 border rounded-lg text-xs">
                     <label class="flex flex-col gap-1"><span class="font-semibold text-slate-600">Motivo</span>
                         <select v-model="filtro.motivo" class="border rounded px-2 py-1.5 bg-white">
@@ -195,7 +195,7 @@
 
 <script>
 const { createApp, ref, computed, onMounted } = Vue;
-const MOTIVOS = { FALTA_HC: 'Falta la historia clínica', INCOMPLETO: 'Nombre incompleto o distinto', OTRA_PERSONA: 'Posible otra persona' };
+const MOTIVOS = { FALTA_HC: 'Falta la historia clínica', INCOMPLETO: 'Nombre incompleto o distinto', VARIAS_PERSONAS: 'Dos personas en el contacto', OTRA_PERSONA: 'Posible otra persona' };
 
 const Tabla = {
     props: ['cols', 'filas'],
@@ -245,7 +245,7 @@ createApp({
             { key: 'pacientes', label: 'Pacientes activos', cls: 'bg-slate-50 border-slate-200 text-slate-700' },
             { key: 'crear', label: 'Por crear', cls: 'bg-emerald-50 border-emerald-200 text-emerald-800', lista: true },
             { key: 'actualizar', label: 'Nombre a completar', cls: 'bg-indigo-50 border-indigo-200 text-indigo-800', lista: true },
-            { key: 'revisar', label: 'Posible otra persona', cls: 'bg-rose-50 border-rose-200 text-rose-800', lista: true },
+            { key: 'revisar', label: 'Otra persona / dos personas', cls: 'bg-rose-50 border-rose-200 text-rose-800', lista: true },
             { key: 'compartidos', label: 'Números compartidos', cls: 'bg-amber-50 border-amber-200 text-amber-800', lista: true },
             { key: 'correctos', label: 'Correctos', cls: 'bg-teal-50 border-teal-200 text-teal-800', lista: true },
             { key: 'sin_celular', label: 'Pacientes sin celular válido', cls: 'bg-slate-50 border-slate-200 text-slate-600' },
