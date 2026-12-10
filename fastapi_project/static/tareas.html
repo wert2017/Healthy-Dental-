@@ -114,8 +114,11 @@
                 <div class="p-3 border-b border-slate-200">
                     <select v-model="nuevoChat" @change="abrirChat(nuevoChat); nuevoChat = ''" class="inp text-xs">
                         <option value="">+ Escribir a…</option>
-                        <option v-for="u in equipo.filter(x => !x.soy_yo)" :key="u.id" :value="u.id">{{ u.nombre }}</option>
+                        <option v-for="u in equipo.filter(x => !x.soy_yo).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))" :key="u.id" :value="u.id">{{ u.nombre }}</option>
                     </select>
+                    <button @click="mensajeATodos" class="mt-2 w-full px-3 py-2 rounded-lg text-xs font-semibold border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100">
+                        <i class="fa-solid fa-bullhorn mr-1"></i> Mensaje a todos
+                    </button>
                 </div>
                 <div class="overflow-y-auto flex-1">
                     <div v-if="conversaciones.length === 0" class="p-6 text-center text-xs text-slate-400">Aún no tienes mensajes.</div>
@@ -491,6 +494,24 @@ createApp({
             catch (e) { error(e); }
         };
         const nombreDe = id => (equipo.value.find(u => u.id === id) || {}).nombre || '';
+        const mensajeATodos = async () => {
+            const n = equipo.value.filter(u => !u.soy_yo).length;
+            const r = await Swal.fire({
+                title: 'Mensaje a todos',
+                html: `<div style="font-size:13px;color:#64748b">Le llegará a las <b>${n}</b> personas del equipo, con aviso en su campana.</div>`,
+                input: 'textarea', inputPlaceholder: 'Escribe el mensaje…',
+                showCancelButton: true, confirmButtonText: `Enviar a ${n} personas`, cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#4f46e5',
+                inputValidator: v => !v?.trim() && 'Escribe el mensaje'
+            });
+            if (!r.isConfirmed) return;
+            try {
+                const { data } = await axios.post('/api/mensajes/todos', { texto: r.value });
+                Swal.fire({ icon: 'success', title: `Enviado a ${data.enviados} personas`, timer: 1600, showConfirmButton: false });
+                await cargarConversaciones();
+                if (chatCon.value) cargarChat();
+            } catch (e) { error(e); }
+        };
 
         // ---- formato
         const fmtFecha = s => {
@@ -533,7 +554,7 @@ createApp({
 
         return { role, miNombre, vista, filtroEstado, filtroPersona, tareas, tareasFiltradas, cargando, equipo, detalle, textoComentario, guardando,
                  conversaciones, chatCon, mensajes, textoMensaje, nuevoChat, chatBox, mensajesNoLeidos, form, busquedaPaciente, resultadosPaciente,
-                 personaElegida, disponibles, agregarPersona, agregarTodos, quitarPersona,
+                 personaElegida, disponibles, agregarPersona, agregarTodos, quitarPersona, mensajeATodos,
                  cargarTareas, cambiarVista, abrirDetalle, cerrarDetalle, cambiarEstado, rechazar, cancelarTarea, comentar,
                  abrirNueva, abrirEditar, buscarPaciente, elegirPaciente, guardarTarea, abrirChat, enviarMensaje, nombreDe,
                  fmtFecha, textoRecordatorio, etiquetaEstado, colorEstado, colorPrioridad };

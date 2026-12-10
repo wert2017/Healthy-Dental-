@@ -437,6 +437,26 @@ def enviar_mensaje(data: MensajeIn, session: Session = Depends(get_session), use
     return {"id": m.id}
 
 
+class MensajeTodosIn(BaseModel):
+    texto: str
+
+
+@router.post("/api/mensajes/todos")
+def enviar_mensaje_a_todos(data: MensajeTodosIn, session: Session = Depends(get_session), user: User = Depends(_usuario)):
+    """Envía el mismo mensaje a todo el equipo (menos a quien lo envía). Cada persona lo recibe
+    en su conversación con el remitente, con aviso en la campana."""
+    texto = (data.texto or "").strip()
+    if not texto:
+        raise HTTPException(status_code=400, detail="Escribe un mensaje")
+    destinatarios = session.exec(select(User.id).where(User.id != user.id)).all()
+    remitente = _nombre(user, session)
+    for uid in destinatarios:
+        session.add(MensajeInterno(de_id=user.id, para_id=uid, texto=texto[:4000]))
+        _notificar(session, uid, "MENSAJE", f"Mensaje para todos de {remitente}", texto[:300], de_usuario_id=user.id)
+    session.commit()
+    return {"enviados": len(destinatarios)}
+
+
 @router.get("/api/mensajes/conversaciones")
 def conversaciones(session: Session = Depends(get_session), user: User = Depends(_usuario)):
     msgs = session.exec(select(MensajeInterno).where(
