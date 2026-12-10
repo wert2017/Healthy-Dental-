@@ -54,6 +54,13 @@
         <!-- FILTROS -->
         <section class="bg-white rounded-2xl card-shadow border border-slate-200 p-4 flex flex-wrap items-end gap-3">
             <div>
+                <label class="block text-xs font-semibold text-slate-500 mb-1">Clínica</label>
+                <select v-model="f.sucursal_id" class="inp min-w-[150px]" @change="buscarDesdeInicio">
+                    <option value="">Todas</option>
+                    <option v-for="s in sucursales" :key="s.id" :value="s.id">{{ s.nombre }}</option>
+                </select>
+            </div>
+            <div>
                 <label class="block text-xs font-semibold text-slate-500 mb-1">Usuario</label>
                 <select v-model="f.usuario" class="inp min-w-[150px]" @change="buscarDesdeInicio">
                     <option value="">Todos</option>
@@ -207,7 +214,7 @@ createApp({
         axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
 
         const hoy = new Date();
-        const f = reactive({ usuario: '', desde: isoLocal(new Date(hoy.getFullYear(), hoy.getMonth(), 1)), hasta: isoLocal(hoy), tabla: '', accion: '', registro_id: '', buscar: '' });
+        const f = reactive({ sucursal_id: '', usuario: '', desde: isoLocal(new Date(hoy.getFullYear(), hoy.getMonth(), 1)), hasta: isoLocal(hoy), tabla: '', accion: '', registro_id: '', buscar: '' });
         const items = ref([]);
         const total = ref(0);
         const page = ref(1);
@@ -243,7 +250,7 @@ createApp({
         const buscarDesdeInicio = () => { page.value = 1; cargar(); };
         const irPagina = p => { page.value = p; cargar(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
         const limpiar = () => {
-            Object.assign(f, { usuario: '', tabla: '', accion: '', registro_id: '', buscar: '', desde: isoLocal(new Date(hoy.getFullYear(), hoy.getMonth(), 1)), hasta: isoLocal(hoy) });
+            Object.assign(f, { sucursal_id: '', usuario: '', tabla: '', accion: '', registro_id: '', buscar: '', desde: isoLocal(new Date(hoy.getFullYear(), hoy.getMonth(), 1)), hasta: isoLocal(hoy) });
             buscarDesdeInicio();
         };
         const filtrarUsuario = u => { f.usuario = u || ''; buscarDesdeInicio(); };
