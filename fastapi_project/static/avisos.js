@@ -16,6 +16,10 @@
         '#hd-avisos-btn{position:fixed;right:20px;bottom:20px;z-index:9998;width:54px;height:54px;border-radius:50%;border:none;cursor:pointer;' +
         'background:#4f46e5;color:#fff;box-shadow:0 8px 20px rgba(79,70,229,.35);display:flex;align-items:center;justify-content:center;transition:transform .15s}' +
         '#hd-avisos-btn:hover{transform:scale(1.06)}' +
+        // Con avisos sin leer: campana roja, con un pulso suave continuo
+        '#hd-avisos-btn.hd-pendiente{background:#dc2626;box-shadow:0 8px 20px rgba(220,38,38,.45);animation:hdLatido 2s ease-in-out infinite}' +
+        '#hd-avisos-btn.hd-pendiente #hd-avisos-badge{background:#fff;color:#dc2626;border-color:#dc2626}' +
+        '@keyframes hdLatido{0%,100%{box-shadow:0 8px 20px rgba(220,38,38,.45)}50%{box-shadow:0 0 0 10px rgba(220,38,38,.18)}}' +
         '#hd-avisos-btn.hd-alerta{animation:hdPulso 1.2s ease-in-out 3}' +
         '@keyframes hdPulso{0%,100%{box-shadow:0 8px 20px rgba(79,70,229,.35)}50%{box-shadow:0 0 0 12px rgba(239,68,68,.25)}}' +
         '#hd-avisos-badge{position:absolute;top:-4px;right:-4px;min-width:22px;height:22px;padding:0 6px;border-radius:11px;background:#ef4444;color:#fff;' +
@@ -126,6 +130,8 @@
         var d = estado.datos || {};
         var n = d.no_leidas || 0;
         badge.style.display = n ? 'block' : 'none';
+        btn.classList.toggle('hd-pendiente', n > 0);
+        btn.title = n ? 'Tienes ' + n + ' aviso(s) sin leer' : 'Tareas y mensajes';
         badge.textContent = n > 99 ? '99+' : n;
         document.title = (n ? '(' + n + ') ' : '') + estado.tituloOriginal;
     }
@@ -225,7 +231,7 @@
             if (d.nuevas && d.nuevas.length) {
                 if (!panel.classList.contains('hd-abierto')) d.nuevas.forEach(mostrarToast);
                 sonido();
-                btn.classList.remove('hd-alerta'); void btn.offsetWidth; btn.classList.add('hd-alerta');
+                if (!btn.classList.contains('hd-pendiente')) { btn.classList.remove('hd-alerta'); void btn.offsetWidth; btn.classList.add('hd-alerta'); }
                 window.dispatchEvent(new CustomEvent('avisos:nuevas', { detail: d.nuevas }));
             }
         }).catch(function () { /* reintenta en el próximo ciclo */ });
