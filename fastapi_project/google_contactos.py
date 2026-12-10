@@ -123,7 +123,23 @@ def contacto_de(p: Paciente):
     return nombres, apellido, limpiar(f"{nombres} {apellido}")
 
 
-_HC_RE = re.compile(r"\b(s?hc|sch)\s*(el|la)?\s*\d+\b")
+_HC_RE = re.compile(r"\b(s?hc|sch)\s*(el|la)?\s*\d+\b|\b\d+\s*(hc|h c)\b|\bhc\b")
+
+
+def _sin_hc(a: str) -> str:
+    return re.sub(r"\s+", " ", _HC_RE.sub(" ", a)).strip()
+
+
+def parecido(nombre_actual: str, p: Paciente) -> int:
+    """0-100: cuánto se parece el nombre guardado en Google al del paciente (sin contar la HC)."""
+    nombres, _, _ = contacto_de(p)
+    base = comparable(f"{nombres} {nombre_propio(p.apellidos or '')}")
+    a = _sin_hc(comparable(nombre_actual))
+    if not a:
+        return 0
+    palabras = set(a.split())
+    cubiertas = len(palabras & set(base.split())) / len(palabras)
+    return round(100 * max(difflib.SequenceMatcher(None, a, base).ratio(), cubiertas))
 
 
 def comparar(nombre_actual: str, p: Paciente) -> str:
@@ -135,8 +151,7 @@ def comparar(nombre_actual: str, p: Paciente) -> str:
     base = comparable(f"{nombres} {nombre_propio(p.apellidos or '')}")
     if a == base:
         return "FALTA_HC"
-    a_sin = _HC_RE.sub(" ", a)
-    a_sin = re.sub(r"\s+", " ", a_sin).strip()
+    a_sin = _sin_hc(a)
     if a_sin and (set(a_sin.split()) <= set(base.split())
                   or difflib.SequenceMatcher(None, a_sin, base).ratio() >= 0.6):
         return "INCOMPLETO"
@@ -332,7 +347,8 @@ def evaluar(session: Session, cuenta: GoogleContactosCuenta, contactos: list) ->
         mejor = min(cs, key=lambda c: orden[comparar(c["nombre"], p)])
         motivo = comparar(mejor["nombre"], p)
         item = {"paciente_id": p.id, "actual": mejor["nombre"], "propuesto": completo,
-                "telefono": telefono_local(k), "motivo": motivo, "rn": mejor["rn"]}
+                "telefono": telefono_local(k), "motivo": motivo, "rn": mejor["rn"],
+                "parecido": 100 if motivo in ("OK", "FALTA_HC") else parecido(mejor["nombre"], p)}
         if motivo == "OK":
             r["correctos"].append(item)
             enlace = session.get(GooglePacienteContacto, p.id)
