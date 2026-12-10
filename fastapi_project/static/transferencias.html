@@ -33,7 +33,7 @@
                         <span class="font-extrabold text-slate-800 text-base tracking-tight">CLÍNICA HD</span>
                         <span class="bg-indigo-100 text-indigo-700 font-bold text-xs px-2 py-0.5 rounded-full border border-indigo-200">Administración</span>
                     </div>
-                    <p class="text-xs text-slate-500">Transferencias Deuna recibidas y conciliación</p>
+                    <p class="text-xs text-slate-500">Transferencias Deuna y pagos con tarjeta Payphone, y su conciliación</p>
                 </div>
             </div>
             <div class="flex items-center flex-wrap gap-2">
@@ -63,6 +63,14 @@
                 </div>
             </div>
             <div>
+                <label class="block text-xs font-semibold text-slate-500 mb-1">Origen</label>
+                <div class="flex rounded-lg border border-slate-300 overflow-hidden">
+                    <button v-for="o in [['', 'Todos'], ['DEUNA', 'Deuna'], ['PAYPHONE', 'Payphone']]" :key="o[0]" @click="cambiarOrigen(o[0])"
+                        class="px-3 py-2 text-sm font-semibold"
+                        :class="origen === o[0] ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'">{{ o[1] }}</button>
+                </div>
+            </div>
+            <div>
                 <label class="block text-xs font-semibold text-slate-500 mb-1">Desde</label>
                 <input type="date" v-model="desde" @change="cargar" class="border border-slate-300 rounded-lg px-3 py-2 text-sm">
             </div>
@@ -80,6 +88,10 @@
             </button>
         </section>
 
+        <div v-if="origen === 'PAYPHONE' && !payphoneConfigurado" class="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl px-4 py-3 text-sm">
+            <i class="fa-solid fa-credit-card mr-2"></i>
+            Payphone no tiene clave configurada para esta clínica (variable <code class="font-mono">PAYPHONE_WEBHOOK_SECRET_{{ sucursalId }}</code>). No recibirá pagos con tarjeta.
+        </div>
         <!-- ESTADO DEL CELULAR -->
         <div v-if="!webhookConfigurado" class="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl px-4 py-3 text-sm">
             <i class="fa-solid fa-triangle-exclamation mr-2"></i>
@@ -154,6 +166,8 @@
                         <tr v-for="t in itemsFiltrados" :key="t.id" class="hover:bg-slate-50 align-top">
                             <td class="px-4 py-3 whitespace-nowrap">
                                 <div class="font-semibold text-slate-800">{{ fechaHora(t.recibido_en) }}</div>
+                                <span v-if="t.origen === 'PAYPHONE'" class="inline-block mt-0.5 text-[11px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-700"><i class="fa-solid fa-credit-card mr-1"></i>Payphone</span>
+                                <span v-else class="inline-block mt-0.5 text-[11px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-700"><i class="fa-solid fa-building-columns mr-1"></i>Deuna</span>
                                 <div v-if="t.fecha_pago && t.fecha_pago !== t.recibido_en.slice(0,10)" class="text-xs text-slate-500">Fecha en banco: {{ fecha(t.fecha_pago) }}</div>
                             </td>
                             <td class="px-4 py-3">
@@ -162,7 +176,8 @@
                                 <div v-if="t.estado === 'sin_parsear'" class="text-xs text-red-600 mt-1 max-w-xs break-words">{{ t.texto_raw || t.titulo_raw || '(sin texto)' }}</div>
                                 <div v-if="t.nota" class="text-xs text-slate-500 italic mt-1">Nota: {{ t.nota }}</div>
                             </td>
-                            <td class="px-4 py-3 text-right font-bold tabular whitespace-nowrap">{{ t.monto != null ? money(t.monto) : '—' }}</td>
+                            <td class="px-4 py-3 text-right font-bold tabular whitespace-nowrap">{{ t.monto != null ? money(t.monto) : '—' }}
+                                <div v-if="t.origen === 'PAYPHONE' && t.monto_conciliar != null" class="text-xs font-semibold text-purple-700" title="Lo que debe estar registrado en recepción (sin el 7% de recargo de tarjeta)">sin 7%: {{ money(t.monto_conciliar) }}</div></td>
                             <td class="px-4 py-3"><span class="text-xs font-semibold px-2 py-0.5 rounded-full whitespace-nowrap" :class="badge(t.estado)">{{ etiqueta(t.estado) }}</span></td>
                             <td class="px-4 py-3">
                                 <div v-if="t.vinculos && t.vinculos.length" class="text-xs space-y-1">
@@ -170,9 +185,9 @@
                                         <div class="font-semibold" :class="v.eliminado ? 'text-red-600' : 'text-emerald-700'"><i class="fa-solid fa-link mr-1"></i>{{ v.paciente }}</div>
                                         <div class="text-slate-500">{{ v.tipo === 'PAGO' ? 'Pago' : 'Abono' }} #{{ v.id }}<span v-if="v.atencion_id"> · Atención #{{ v.atencion_id }}</span> · {{ money(v.monto) }}<span v-if="v.fecha"> · {{ fecha(v.fecha) }}</span></div>
                                     </div>
-                                    <div v-if="t.vinculos.length > 1 || Math.abs(t.total_vinculado - (t.monto || 0)) > 0.005" class="font-semibold"
-                                        :class="Math.abs(t.total_vinculado - (t.monto || 0)) > 0.005 ? 'text-amber-600' : 'text-slate-600'">
-                                        Total pagos: {{ money(t.total_vinculado) }}<span v-if="Math.abs(t.total_vinculado - (t.monto || 0)) > 0.005"> (diferencia {{ money((t.monto || 0) - t.total_vinculado) }})</span>
+                                    <div v-if="t.vinculos.length > 1 || Math.abs(t.total_vinculado - objetivo(t)) > 0.005" class="font-semibold"
+                                        :class="Math.abs(t.total_vinculado - objetivo(t)) > 0.005 ? 'text-amber-600' : 'text-slate-600'">
+                                        Total pagos: {{ money(t.total_vinculado) }}<span v-if="Math.abs(t.total_vinculado - objetivo(t)) > 0.005"> (diferencia {{ money(objetivo(t) - t.total_vinculado) }})</span>
                                     </div>
                                 </div>
                                 <div v-else-if="t.sugerencia && t.sugerencia.length" class="text-xs">
@@ -190,7 +205,7 @@
                                         <span class="text-slate-500"> debe {{ money(t.deuda_sugerida.saldo) }} · Atención #{{ t.deuda_sugerida.atencion_id }} del {{ fecha(t.deuda_sugerida.fecha) }}</span></div>
                                     <a :href="'/recepcion/editar/' + t.deuda_sugerida.atencion_id" target="_blank" class="text-purple-700 font-semibold hover:underline"><i class="fa-solid fa-arrow-up-right-from-square mr-1"></i>Abrir atención para registrar el pago</a>
                                 </div>
-                                <div v-else-if="t.estado === 'nuevo'" class="text-xs text-slate-400">Sin pago TR registrado que coincida</div>
+                                <div v-else-if="t.estado === 'nuevo'" class="text-xs text-slate-400">{{ t.origen === 'PAYPHONE' ? 'Sin pago con tarjeta (TC) registrado que coincida' : 'Sin pago TR registrado que coincida' }}</div>
                             </td>
                             <td class="px-4 py-3 text-right whitespace-nowrap">
                                 <template v-if="t.estado === 'conciliado'">
@@ -214,7 +229,7 @@
         </section>
         <p class="text-xs text-slate-500 px-1">
             <i class="fa-solid fa-circle-info mr-1"></i>
-            Esta página solo muestra los avisos de Deuna que llegan al celular de cada clínica. No suma ni resta en caja, banco, utilidades ni reportes:
+            Esta página solo muestra los avisos de Deuna y de Payphone que llegan a los celulares. No suma ni resta en caja, banco, utilidades ni reportes:
             conciliar solo marca qué pago del paciente corresponde a cada transferencia, y borrar solo elimina el aviso.
         </p>
         </template>
@@ -225,10 +240,11 @@
         <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col">
             <div class="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
                 <div>
-                    <h3 class="font-bold text-slate-800">Conciliar transferencia</h3>
+                    <h3 class="font-bold text-slate-800">{{ modal.t.origen === 'PAYPHONE' ? 'Conciliar pago con tarjeta (Payphone)' : 'Conciliar transferencia' }}</h3>
                     <p class="text-sm text-slate-600 mt-0.5">
                         <span class="font-semibold">{{ modal.t.pagador_nombre || 'Pagador desconocido' }}</span>
                         · <span class="font-bold">{{ modal.t.monto != null ? money(modal.t.monto) : 'monto desconocido' }}</span>
+                        <span v-if="modal.t.origen === 'PAYPHONE' && modal.t.monto_conciliar != null" class="text-purple-700 font-semibold">(en recepción sin 7%: {{ money(modal.t.monto_conciliar) }})</span>
                         · {{ fechaHora(modal.t.recibido_en) }}
                     </p>
                 </div>
@@ -243,13 +259,13 @@
                 </label>
                 <button @click="buscarCandidatos" class="ml-auto text-xs font-semibold px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 border border-slate-300"><i class="fa-solid fa-rotate mr-1"></i>Actualizar búsqueda</button>
             </div>
-            <p class="px-5 pt-3 text-xs text-slate-500">Pagos de pacientes registrados en recepción como <b>Transferencia (TR)</b> y aún sin conciliar, primero los que coinciden con el nombre de quien transfirió, luego por la hora más cercana.
+            <p class="px-5 pt-3 text-xs text-slate-500">Pagos de pacientes registrados en recepción como <b>{{ modal.t.origen === 'PAYPHONE' ? 'Tarjeta (TC)' : 'Transferencia (TR)' }}</b> y aún sin conciliar, primero los que coinciden con el nombre de quien transfirió, luego por la hora más cercana.
                 Si una sola transferencia pagó a <b>varios pacientes</b>, marque todos sus pagos.</p>
             <div class="overflow-y-auto flex-1">
                 <div v-if="modal.cargando" class="p-8 text-center text-slate-400 text-sm"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Buscando…</div>
                 <div v-else-if="!modal.candidatos.length" class="p-8 text-center text-slate-500 text-sm">
-                    No hay pagos por transferencia sin conciliar que coincidan<span v-if="modal.dias === 0"> en el mismo día</span>.<br>
-                    <span class="text-xs text-slate-400">Verifique que recepción haya registrado el pago como Transferencia (TR), o amplíe el rango arriba.</span>
+                    No hay pagos {{ modal.t.origen === 'PAYPHONE' ? 'con tarjeta' : 'por transferencia' }} sin conciliar que coincidan<span v-if="modal.dias === 0"> en el mismo día</span>.<br>
+                    <span class="text-xs text-slate-400">Verifique que recepción haya registrado el pago como {{ modal.t.origen === 'PAYPHONE' ? 'Tarjeta (TC)' : 'Transferencia (TR)' }}, o amplíe el rango arriba.</span>
                 </div>
                 <ul v-else class="divide-y divide-slate-100">
                     <li v-for="c in modal.candidatos" :key="c.tipo + c.id" @click="toggleSel(c)"
@@ -361,6 +377,9 @@ createApp({
         const items = ref([]);
         const resumen = ref({});
         const heartbeat = ref(null);
+        const origen = ref('');
+        const payphoneConfigurado = ref(true);
+        const objetivo = t => (t.monto_conciliar ?? t.monto ?? 0);
         const webhookConfigurado = ref(true);
         const cargando = ref(false);
         const accesoDenegado = ref(false);
@@ -398,11 +417,12 @@ createApp({
         const cargar = async () => {
             cargando.value = true;
             try {
-                const { data } = await axios.get('/api/deuna/pagos', { params: { sucursal_id: sucursalId.value, desde: desde.value, hasta: hasta.value } });
+                const { data } = await axios.get('/api/deuna/pagos', { params: { sucursal_id: sucursalId.value, desde: desde.value, hasta: hasta.value, origen: origen.value || undefined } });
                 items.value = data.items;
                 resumen.value = data.resumen;
                 heartbeat.value = data.heartbeat;
                 webhookConfigurado.value = data.webhook_configurado;
+                payphoneConfigurado.value = data.payphone_configurado;
             } catch (e) { manejarError(e); }
             finally { cargando.value = false; }
         };
@@ -412,6 +432,8 @@ createApp({
             try { localStorage.setItem('transferencias_sucursal', String(id)); } catch (e) {}
             cargar();
         };
+
+        const cambiarOrigen = o => { origen.value = o; cargar(); };
 
         const rango = tipo => {
             const d = new Date();
@@ -444,13 +466,14 @@ createApp({
 
         const conciliar = async (t, lista) => {
             const total = Math.round(lista.reduce((a, x) => a + x.monto, 0) * 100) / 100;
-            const distinto = t.monto != null && Math.abs(total - t.monto) > 0.005;
+            const distinto = t.monto != null && Math.abs(total - objetivo(t)) > 0.005;
             const filas = lista.map(c => `• ${c.tipo === 'PAGO' ? 'Pago' : 'Abono'} #${c.id} — <b>${c.paciente}</b> — ${money(c.monto)}`).join('<br>');
             const r = await Swal.fire({
                 title: '¿Conciliar?',
-                html: `Transferencia de <b>${t.pagador_nombre || '—'}</b> por <b>${money(t.monto)}</b> con:<br><div style="text-align:left;display:inline-block;margin-top:8px">${filas}</div>` +
+                html: `${t.origen === 'PAYPHONE' ? 'Pago con tarjeta' : 'Transferencia'} de <b>${t.pagador_nombre || '—'}</b> por <b>${money(t.monto)}</b>` +
+                      (t.origen === 'PAYPHONE' ? ` (sin 7%: <b>${money(objetivo(t))}</b>)` : '') + ` con:<br><div style="text-align:left;display:inline-block;margin-top:8px">${filas}</div>` +
                       (lista.length > 1 ? `<br><b>Total: ${money(total)}</b>` : '') +
-                      (distinto ? `<br><br><span style="color:#b45309">Los montos no coinciden (diferencia ${money((t.monto || 0) - total)}).</span>` : ''),
+                      (distinto ? `<br><br><span style="color:#b45309">Los montos no coinciden (diferencia ${money(objetivo(t) - total)}).</span>` : ''),
                 icon: distinto ? 'warning' : 'question',
                 input: distinto ? 'text' : undefined,
                 inputPlaceholder: distinto ? 'Nota (opcional): motivo de la diferencia' : undefined,
@@ -508,6 +531,7 @@ createApp({
         onUnmounted(() => clearInterval(timer));
 
         return {
+            origen, payphoneConfigurado, objetivo, cambiarOrigen,
             sucursales, sucursalId, desde, hasta, filtroEstado, items, itemsFiltrados, resumen, heartbeat,
             webhookConfigurado, cargando, accesoDenegado, modal, totalRecibido, cantidadRecibida,
             money, fecha, fechaHora, textoMinutos, etiqueta, badge,

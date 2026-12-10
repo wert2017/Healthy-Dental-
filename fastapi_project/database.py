@@ -45,6 +45,8 @@ def create_db_and_tables():
         "ALTER TABLE compra ADD COLUMN IF NOT EXISTS descuento NUMERIC(10,2) DEFAULT 0",
         # Habilitar / deshabilitar usuarios
         'ALTER TABLE "user" ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TRUE',
+        # Pagos con tarjeta recibidos por Payphone (misma tabla que Deuna)
+        "ALTER TABLE pagos_deuna ADD COLUMN IF NOT EXISTS origen VARCHAR(10) DEFAULT 'DEUNA'",
     ]
     with engine.connect() as conn:
         for sql in migrations:

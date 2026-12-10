@@ -576,6 +576,7 @@ class PagoDeuna(SQLModel, table=True):
     body_raw: Optional[str] = None
     hash_dedupe: str = Field(max_length=64, index=True)
     estado: str = Field(default="nuevo", max_length=20, index=True)  # nuevo | sin_parsear | conciliado | duplicado
+    origen: Optional[str] = Field(default="DEUNA", max_length=10, index=True)  # DEUNA | PAYPHONE
 
     # Conciliación con el pago del paciente (uno de los dos)
     pago_id: Optional[int] = Field(default=None, foreign_key="pago.id")

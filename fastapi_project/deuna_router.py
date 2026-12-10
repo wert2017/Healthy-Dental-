@@ -12,6 +12,12 @@ El panel /static/transferencias.html (solo admin) lista las transferencias y
 permite conciliarlas con los pagos (forma_pago TR) o abonos por transferencia
 registrados en recepción.
 
+Payphone (pagos con tarjeta, solo LA MAGDALENA): el celular reenvía la notificación
+"You have received a payment of NOMBRE for an amount of $ 37.45." a POST /api/webhooks/payphone
+con la clave PAYPHONE_WEBHOOK_SECRET_<sucursal>. Se guarda en la misma tabla con origen=PAYPHONE
+y se concilia contra pagos TC / abonos TARJETA. Payphone cobra al paciente un 7% de recargo:
+el monto que se busca en recepción es el recibido / 1.07 ($37.45 -> $35.00).
+
 Prueba manual:
     curl -X POST https://<dominio>/api/webhooks/deuna \
       -H "Content-Type: application/json" \
@@ -50,6 +56,33 @@ DEDUPE_VENTANA = timedelta(minutes=2)
 HEARTBEAT_ALERTA_MIN = 30
 RATE_LIMIT_POR_MINUTO = 60
 METODOS_TRANSFERENCIA = ("TR", "TRANSFERENCIA")
+METODOS_TARJETA = ("TC", "TARJETA", "TARJETA DE CREDITO", "TARJETA DE CRÉDITO")
+RECARGO_PAYPHONE = Decimal("1.07")   # 7% que se cobra al paciente por pagar con tarjeta
+
+
+def origen_de(p) -> str:
+    return (getattr(p, "origen", None) or "DEUNA").upper()
+
+
+def metodos_de(origen: str):
+    return METODOS_TARJETA if (origen or "").upper() == "PAYPHONE" else METODOS_TRANSFERENCIA
+
+
+def monto_a_conciliar(origen: str, monto: Optional[Decimal]) -> Optional[Decimal]:
+    """Monto que debe estar registrado en recepción: en Payphone, sin el 7% de recargo."""
+    if monto is None:
+        return None
+    if (origen or "").upper() == "PAYPHONE":
+        return (Decimal(monto) / RECARGO_PAYPHONE).quantize(Decimal("0.01"))
+    return Decimal(monto)
+
+
+def montos_validos(origen: str, monto: Optional[Decimal]) -> List[Decimal]:
+    """Montos aceptados como coincidencia exacta (Payphone: sin recargo o, por si acaso, el total)."""
+    if monto is None:
+        return []
+    base = monto_a_conciliar(origen, monto)
+    return [base] if base == monto else [base, Decimal(monto)]
 ESTADOS = ("nuevo", "sin_parsear", "conciliado", "duplicado")
 
 # ---------------------------------------------------------------------------
@@ -125,6 +158,31 @@ def parse_notificacion(titulo: Optional[str], texto: Optional[str]) -> dict:
     return datos
 
 
+PAYPHONE_RE = re.compile(
+    r"(?:received a payment of|recibido un pago de)\s+(.+?)\s+"
+    r"(?:for an amount of|por (?:un |el )?(?:monto|valor|importe) de)\s*(?:USD|US)?\s*\$?\s*([\d.,]+)",
+    re.IGNORECASE)
+
+
+def es_aviso_de_pago_payphone(titulo: Optional[str], texto: Optional[str]) -> bool:
+    """Payphone también manda publicidad (eventos, promociones): solo interesan los pagos recibidos."""
+    t = f"{titulo or ''} {texto or ''}"
+    return bool(re.search(r"receiv|recib", t, re.IGNORECASE))
+
+
+def parse_payphone(titulo: Optional[str], texto: Optional[str]) -> dict:
+    """'You have received a payment of ANGIE ZAMBRANO for an amount of $ 37.45.'"""
+    datos = {"pagador_nombre": None, "monto": None, "cuenta_ultimos4": None,
+             "fecha_pago": None, "estado": "sin_parsear"}
+    m = PAYPHONE_RE.search((texto or "").strip())
+    if m:
+        datos["pagador_nombre"] = m.group(1).strip()[:255]
+        datos["monto"] = parse_monto(m.group(2).rstrip(".,"))
+        if datos["monto"] is not None:
+            datos["estado"] = "nuevo"
+    return datos
+
+
 def _campo_lenient(raw: str, nombres: List[str], hasta_fin: bool) -> Optional[str]:
     """Extrae un campo de un JSON mal formado (p. ej. comillas sin escapar en el texto)."""
     alternativas = "|".join(nombres)
@@ -165,24 +223,25 @@ def extraer_body(raw: str) -> dict:
 # Seguridad del webhook
 # ---------------------------------------------------------------------------
 _SECRET_PREFIX = "DEUNA_WEBHOOK_SECRET_"
+_PAYPHONE_PREFIX = "PAYPHONE_WEBHOOK_SECRET_"
 
 
-def _secretos_por_sucursal() -> dict:
+def _secretos_por_sucursal(prefijo: str = _SECRET_PREFIX) -> dict:
     out = {}
     for k, v in os.environ.items():
-        if k.startswith(_SECRET_PREFIX) and v:
+        if k.startswith(prefijo) and v:
             try:
-                out[int(k[len(_SECRET_PREFIX):])] = v
+                out[int(k[len(prefijo):])] = v
             except ValueError:
                 pass
     return out
 
 
-def sucursal_por_secreto(recibido: Optional[str]) -> Optional[int]:
+def sucursal_por_secreto(recibido: Optional[str], prefijo: str = _SECRET_PREFIX) -> Optional[int]:
     """Compara contra todas las claves en tiempo constante; devuelve la sucursal o None."""
     recibido_b = (recibido or "").encode("utf-8")
     encontrada = None
-    for suc_id, secreto in _secretos_por_sucursal().items():
+    for suc_id, secreto in _secretos_por_sucursal(prefijo).items():
         if hmac.compare_digest(recibido_b, secreto.encode("utf-8")) and recibido_b:
             encontrada = suc_id
     return encontrada
@@ -218,20 +277,20 @@ def reset_rate_limit():
         _rate_hits.clear()
 
 
-async def _validar_webhook(request: Request) -> int:
+async def _validar_webhook(request: Request, prefijo: str = _SECRET_PREFIX) -> int:
     if not _es_https(request):
         raise HTTPException(status_code=403, detail="Solo HTTPS")
     if not _rate_limit_ok(request):
         raise HTTPException(status_code=429, detail="Demasiadas peticiones")
     recibido = request.headers.get("x-webhook-secret")
-    sucursal_id = sucursal_por_secreto(recibido)
+    sucursal_id = sucursal_por_secreto(recibido, prefijo)
     if sucursal_id is None:
         # Diagnóstico sin exponer la clave: solo si vino el header, su largo y qué clínicas están configuradas
         logger.warning(
-            "Webhook Deuna rechazado: clave inválida (ip=%s, header=%s, largo=%s, claves_configuradas=%s, ua=%s)",
+            prefijo.split("_")[0].title() + " webhook rechazado: clave inválida (ip=%s, header=%s, largo=%s, claves_configuradas=%s, ua=%s)",
             request.headers.get("x-forwarded-for") or (request.client.host if request.client else "?"),
             "sí" if recibido else "NO", len(recibido or ""),
-            sorted(_secretos_por_sucursal().keys()) or "NINGUNA",
+            sorted(_secretos_por_sucursal(prefijo).keys()) or "NINGUNA",
             (request.headers.get("user-agent") or "")[:40])
         raise HTTPException(status_code=401, detail="No autorizado")
     return sucursal_id
@@ -305,8 +364,12 @@ def buscar_candidatos(session: Session, sucursal_id: int, monto: Optional[Decima
                       hasta_monto: bool = False,
                       excluir_deuna_id: Optional[int] = None,
                       hora_ref: Optional[datetime] = None,
-                      pagador: Optional[str] = None) -> List[dict]:
-    """Pagos TR y abonos por transferencia de la clínica, cercanos a la fecha, aún sin conciliar."""
+                      pagador: Optional[str] = None,
+                      origen: str = "DEUNA") -> List[dict]:
+    """Pagos y abonos de la clínica cercanos a la fecha, aún sin conciliar: por transferencia (TR)
+    para Deuna, con tarjeta (TC) para Payphone. 'monto' es lo recibido; en Payphone se busca sin el 7%."""
+    metodos = metodos_de(origen)
+    validos = montos_validos(origen, monto)
     desde = datetime.combine(fecha_ref - timedelta(days=dias), datetime.min.time())
     hasta = datetime.combine(fecha_ref + timedelta(days=dias + 1), datetime.min.time())
     pagos_usados, abonos_usados = _ids_ya_conciliados(session, excluir_deuna_id)
@@ -315,19 +378,19 @@ def buscar_candidatos(session: Session, sucursal_id: int, monto: Optional[Decima
                .join(Atencion, Pago.atencion_id == Atencion.id)
                .join(Paciente, Atencion.paciente_id == Paciente.id)
                .where(Atencion.sucursal_id == sucursal_id)
-               .where(func.upper(func.trim(Pago.forma_pago)).in_(METODOS_TRANSFERENCIA))
+               .where(func.upper(func.trim(Pago.forma_pago)).in_(metodos))
                .where(Pago.fecha >= desde).where(Pago.fecha < hasta))
     q_abonos = (select(HistorialAbono, Paciente)
                 .join(Paciente, HistorialAbono.paciente_id == Paciente.id)
                 .where(Paciente.sucursal_id == sucursal_id)
-                .where(func.upper(func.trim(HistorialAbono.metodo_pago)).in_(METODOS_TRANSFERENCIA))
+                .where(func.upper(func.trim(HistorialAbono.metodo_pago)).in_(metodos))
                 .where(HistorialAbono.fecha >= desde).where(HistorialAbono.fecha < hasta))
     if hasta_monto and monto is not None:      # sirve para armar combinaciones ($40 = 20 + 20)
         q_pagos = q_pagos.where(Pago.monto <= monto)
         q_abonos = q_abonos.where(HistorialAbono.monto <= monto)
     elif solo_mismo_monto and monto is not None:
-        q_pagos = q_pagos.where(Pago.monto == monto)
-        q_abonos = q_abonos.where(HistorialAbono.monto == monto)
+        q_pagos = q_pagos.where(Pago.monto.in_(validos))
+        q_abonos = q_abonos.where(HistorialAbono.monto.in_(validos))
 
     def _nombre(p: Paciente):
         return f"{p.nombres or ''} {p.apellidos or ''}".strip()
@@ -353,8 +416,8 @@ def buscar_candidatos(session: Session, sucursal_id: int, monto: Optional[Decima
         c["dias_diferencia"] = (datetime.fromisoformat(c["fecha"]).date() - fecha_ref).days
         c["similitud_nombre"] = round(similitud_nombre(pagador, c["paciente"]), 2)
         c["coincide_nombre"] = c["similitud_nombre"] >= 0.5
-    monto_f = float(monto) if monto is not None else None
-    out.sort(key=lambda c: (0 if monto_f is not None and abs(c["monto"] - monto_f) < 0.005 else 1,
+    validos_f = [float(v) for v in validos]
+    out.sort(key=lambda c: (0 if any(abs(c["monto"] - v) < 0.005 for v in validos_f) else 1,
                             0 if c["coincide_nombre"] else 1,
                             -c["similitud_nombre"],
                             abs((datetime.fromisoformat(c["fecha"]) - ref_dt).total_seconds())))
@@ -367,7 +430,7 @@ def sugerir_conciliacion(session: Session, p: PagoDeuna) -> List[dict]:
     if p.monto is None or p.sucursal_id is None:
         return []
     fecha_ref = p.fecha_pago or p.recibido_en.date()
-    kw = dict(excluir_deuna_id=p.id, hora_ref=p.recibido_en, pagador=p.pagador_nombre)
+    kw = dict(excluir_deuna_id=p.id, hora_ref=p.recibido_en, pagador=p.pagador_nombre, origen=origen_de(p))
     exactos = buscar_candidatos(session, p.sucursal_id, p.monto, fecha_ref, dias=1, **kw)
     if exactos:
         return [exactos[0]]
@@ -375,7 +438,7 @@ def sugerir_conciliacion(session: Session, p: PagoDeuna) -> List[dict]:
     menores = [c for c in buscar_candidatos(session, p.sucursal_id, p.monto, fecha_ref, dias=0,
                                             hasta_monto=True, **kw)
                if c["monto"] < float(p.monto) - 0.005][:12]
-    objetivo = int(round(float(p.monto) * 100))
+    objetivo = int(round(float(monto_a_conciliar(origen_de(p), p.monto)) * 100))
     ref_dt = p.recibido_en
     mejor, mejor_key = None, None
     for r in (2, 3):
@@ -437,7 +500,7 @@ def procesar_pago_deuna(session: Session, pago: PagoDeuna) -> None:
     fecha_ref = pago.fecha_pago or pago.recibido_en.date()
     cands = buscar_candidatos(session, pago.sucursal_id, pago.monto, fecha_ref, dias=1,
                               excluir_deuna_id=pago.id, hora_ref=pago.recibido_en,
-                              pagador=pago.pagador_nombre)
+                              pagador=pago.pagador_nombre, origen=origen_de(pago))
     if cands:
         pago.sugerido_tipo = cands[0]["tipo"]
         pago.sugerido_id = cands[0]["id"]
@@ -448,9 +511,12 @@ def procesar_pago_deuna(session: Session, pago: PagoDeuna) -> None:
 # ---------------------------------------------------------------------------
 # Webhooks (públicos, protegidos por clave)
 # ---------------------------------------------------------------------------
-def _guardar_notificacion(session: Session, sucursal_id: int, raw: str) -> dict:
+def _guardar_notificacion(session: Session, sucursal_id: int, raw: str, origen: str = "DEUNA") -> dict:
     campos = extraer_body(raw)
     titulo, texto = campos["titulo"], campos["texto"]
+    if origen == "PAYPHONE" and not es_aviso_de_pago_payphone(titulo, texto):
+        logger.info("Payphone: notificación que no es un pago, ignorada (%s)", (titulo or "")[:60])
+        return {"ok": True, "ignorado": True}
     base_hash = texto if texto is not None else raw
     hash_dedupe = hashlib.sha256(base_hash.encode("utf-8")).hexdigest()
     ahora = datetime.now()
@@ -459,6 +525,7 @@ def _guardar_notificacion(session: Session, sucursal_id: int, raw: str) -> dict:
         select(PagoDeuna.id)
         .where(PagoDeuna.sucursal_id == sucursal_id)
         .where(PagoDeuna.hash_dedupe == hash_dedupe)
+        .where(PagoDeuna.origen == origen)
         .where(PagoDeuna.recibido_en >= ahora - DEDUPE_VENTANA)
     ).first()
     if existente:
@@ -466,21 +533,21 @@ def _guardar_notificacion(session: Session, sucursal_id: int, raw: str) -> dict:
         return {"ok": True, "duplicado": True}
 
     try:
-        datos = parse_notificacion(titulo, texto)
+        datos = parse_payphone(titulo, texto) if origen == "PAYPHONE" else parse_notificacion(titulo, texto)
     except Exception:  # nunca fallar por parseo
         logger.exception("Error parseando notificación Deuna")
         datos = {"pagador_nombre": None, "monto": None, "cuenta_ultimos4": None,
                  "fecha_pago": None, "estado": "sin_parsear"}
 
     pago = PagoDeuna(
-        sucursal_id=sucursal_id, recibido_en=ahora, created_at=ahora,
+        sucursal_id=sucursal_id, recibido_en=ahora, created_at=ahora, origen=origen,
         titulo_raw=titulo, texto_raw=texto, body_raw=raw,
         hash_dedupe=hash_dedupe, **datos,
     )
     session.add(pago)
     session.commit()
     session.refresh(pago)
-    logger.info("Deuna guardado id=%s sucursal=%s estado=%s", pago.id, sucursal_id, pago.estado)
+    logger.info("%s guardado id=%s sucursal=%s estado=%s", origen, pago.id, sucursal_id, pago.estado)
 
     try:
         procesar_pago_deuna(session, pago)
@@ -496,6 +563,14 @@ async def webhook_deuna(request: Request, session: Session = Depends(get_session
     sucursal_id = await _validar_webhook(request)
     raw = (await request.body()).decode("utf-8", errors="replace")
     resultado = await run_in_threadpool(_guardar_notificacion, session, sucursal_id, raw)
+    return JSONResponse(resultado)
+
+
+@router.post("/api/webhooks/payphone")
+async def webhook_payphone(request: Request, session: Session = Depends(get_session)):
+    sucursal_id = await _validar_webhook(request, _PAYPHONE_PREFIX)
+    raw = (await request.body()).decode("utf-8", errors="replace")
+    resultado = await run_in_threadpool(_guardar_notificacion, session, sucursal_id, raw, "PAYPHONE")
     return JSONResponse(resultado)
 
 
@@ -562,6 +637,8 @@ def _serializar(p: PagoDeuna, session: Session) -> dict:
         "fecha_pago": p.fecha_pago.isoformat() if p.fecha_pago else None,
         "pagador_nombre": p.pagador_nombre,
         "monto": float(p.monto) if p.monto is not None else None,
+        "origen": origen_de(p),
+        "monto_conciliar": float(monto_a_conciliar(origen_de(p), p.monto)) if p.monto is not None else None,
         "cuenta_ultimos4": p.cuenta_ultimos4,
         "estado": p.estado,
         "titulo_raw": p.titulo_raw,
@@ -580,6 +657,7 @@ def listar_pagos_deuna(
     desde: Optional[date] = None,
     hasta: Optional[date] = None,
     estado: Optional[str] = None,
+    origen: Optional[str] = None,
     session: Session = Depends(get_session),
     user: User = Depends(_admin),
 ):
@@ -592,6 +670,8 @@ def listar_pagos_deuna(
          .where(PagoDeuna.recibido_en < datetime.combine(hasta + timedelta(days=1), datetime.min.time()))
          .order_by(PagoDeuna.recibido_en.desc()))
     registros = session.exec(q).all()
+    if origen:
+        registros = [p for p in registros if origen_de(p) == origen.upper()]
 
     resumen = {e: {"cantidad": 0, "monto": 0.0} for e in ESTADOS}
     for p in registros:
@@ -613,7 +693,8 @@ def listar_pagos_deuna(
             it["sugerencia"] = sugerir_conciliacion(session, p)
             if not it["sugerencia"]:
                 # Sin pago registrado: ¿es alguien que debe dinero? (solo si el nombre coincide)
-                deud = [d for d in buscar_deudores(session, sucursal_id, p.monto, p.pagador_nombre)
+                deud = [d for d in buscar_deudores(session, sucursal_id, monto_a_conciliar(origen_de(p), p.monto),
+                                                   p.pagador_nombre)
                         if d["coincide_nombre"]]
                 it["deuda_sugerida"] = deud[0] if deud else None
         items.append(it)
@@ -632,6 +713,7 @@ def listar_pagos_deuna(
         "hasta": hasta.isoformat(),
         "heartbeat": heartbeat,
         "webhook_configurado": sucursal_id in _secretos_por_sucursal(),
+        "payphone_configurado": sucursal_id in _secretos_por_sucursal(_PAYPHONE_PREFIX),
     }
 
 
@@ -647,7 +729,7 @@ def candidatos_pago_deuna(deuna_id: int, dias: int = 0, todos: bool = False, mod
     return buscar_candidatos(session, p.sucursal_id, p.monto, fecha_ref, dias=dias,
                              solo_mismo_monto=(modo == "exacto"), hasta_monto=(modo == "hasta"),
                              excluir_deuna_id=p.id,
-                             hora_ref=p.recibido_en, pagador=p.pagador_nombre)
+                             hora_ref=p.recibido_en, pagador=p.pagador_nombre, origen=origen_de(p))
 
 
 @router.get("/api/deuna/pagos/{deuna_id}/deudores")
@@ -656,7 +738,7 @@ def deudores_pago_deuna(deuna_id: int, session: Session = Depends(get_session),
     p = session.get(PagoDeuna, deuna_id)
     if not p:
         raise HTTPException(status_code=404, detail="No encontrado")
-    return buscar_deudores(session, p.sucursal_id, p.monto, p.pagador_nombre)
+    return buscar_deudores(session, p.sucursal_id, monto_a_conciliar(origen_de(p), p.monto), p.pagador_nombre)
 
 
 class ItemConciliacion(BaseModel):
